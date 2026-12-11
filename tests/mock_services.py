@@ -1,0 +1,217 @@
+"""Заглушки SoundCloud (site + api-v2 + CDN) и LRCLIB для проверки без интернета."""
+import json
+import os
+import re
+import subprocess
+import threading
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+CID = {"valid": "0123456789abcdef0123456789abcdef"}
+CTL = {"search_fail": False, "calls": []}
+FIX = {}
+
+
+def tracks_db(base):
+    def t(i, title, user, dur, policy="ALLOW", tcs="prog", art=True, album=None):
+        media = []
+        if tcs in ("prog", "both"):
+            media.append({"url": "%s/media/%d/progressive" % (base, i), "preset": "mp3_0_1",
+                          "format": {"protocol": "progressive", "mime_type": "audio/mpeg"}})
+        if tcs in ("hls", "both"):
+            media.append({"url": "%s/media/%d/hls" % (base, i), "preset": "mp3_0_1",
+                          "format": {"protocol": "hls", "mime_type": "audio/mpeg"}})
+        return {"kind": "track", "id": i, "title": title, "user": {"username": user, "avatar_url": "%s/art/u%d-large.jpg" % (base, i)},
+                "full_duration": int(dur * 1000), "duration": int(dur * 1000) if policy != "SNIP" else 30000,
+                "artwork_url": ("%s/art/%d-large.jpg" % (base, i)) if art else None,
+                "permalink_url": "https://soundcloud.com/%s/track-%d" % (user.lower().replace(" ", "-"), i),
+                "playback_count": 1000 * i, "policy": policy, "track_authorization": "auth%d" % i,
+                "publisher_metadata": {"album_title": album} if album else {},
+                "media": {"transcodings": media}}
+    return {
+        1001: t(1001, "Neon Rain", "Aria Vale", 6, album="Night Tapes"),
+        1002: t(1002, "Ghost Signal - Midnight Drive (Official Video)", "Label X", 6, tcs="hls"),
+        1003: t(1003, "Кино - Группа крови", "kino-archive", 6, tcs="both"),
+        1004: t(1004, "Preview Only", "Some Artist", 200, policy="SNIP"),
+        1005: t(1005, "Blocked Track", "Some Artist", 100, policy="BLOCK"),
+        1006: t(1006, "No Stream Neon", "Aria Vale", 6, tcs="none", art=False),
+    }
+
+
+LRC = [
+    {"id": 1, "trackName": "Neon Rain", "artistName": "Aria Vale", "albumName": "Night Tapes", "duration": 6,
+     "instrumental": False, "plainLyrics": "Rain on the glass\nNeon in my eyes",
+     "syncedLyrics": "[00:00.50] Rain on the glass\n[00:02.00] Neon in my eyes\n[00:04.00] ♪"},
+    {"id": 2, "trackName": "Midnight Drive", "artistName": "Ghost Signal", "albumName": "", "duration": 6,
+     "instrumental": False, "plainLyrics": "Drive all night\nDon't look back", "syncedLyrics": None},
+    {"id": 3, "trackName": "Группа крови", "artistName": "Кино", "albumName": "Группа крови", "duration": 6,
+     "instrumental": False, "plainLyrics": "Тёплое место",
+     "syncedLyrics": "[00:01.00] Тёплое место\n[00:03.00] Но улицы ждут"},
+    {"id": 5, "trackName": "Neon Rain", "artistName": "Other Band", "albumName": "", "duration": 200,
+     "instrumental": False, "plainLyrics": "WRONG SONG", "syncedLyrics": "[00:01.00] WRONG SONG\n[00:05.00] WRONG"},
+    {"id": 4, "trackName": "Totally Unrelated Song", "artistName": "Nobody", "albumName": "", "duration": 300,
+     "instrumental": False, "plainLyrics": "la la", "syncedLyrics": "[00:01.00] la la"},
+    {"id": 6, "trackName": "Instrumental Piece", "artistName": "Nobody", "albumName": "", "duration": 90,
+     "instrumental": True, "plainLyrics": None, "syncedLyrics": None},
+    {"id": 7, "trackName": "Silent Page", "artistName": "Nobody", "albumName": "", "duration": 90,
+     "instrumental": False, "plainLyrics": "", "syncedLyrics": None},
+]
+
+
+NETEASE = [
+    {"id": 9001, "name": "Ночной город", "artist": "Тень", "ms": 6000,
+     "lrc": "[00:00.00] 作词 : Тень\n[00:00.10] 作曲 : Тень\n[00:01.00] Свет фонарей\n[00:03.00] Город не спит"},
+    {"id": 9002, "name": "Ночной город", "artist": "Чужая группа", "ms": 240000, "lrc": "[00:01.00] ЧУЖОЙ\n[00:02.00] ТЕКСТ"},
+    {"id": 9003, "name": "Neon Rain", "artist": "Aria Vale", "ms": 6000, "lrc": "[00:00.50] NE line one\n[00:02.00] NE line two"},
+]
+OVH = {("Тень", "Только слова"): "Paroles de la chanson Только слова par Тень\r\nпервая строка\nвторая строка"}
+
+
+def make_fixtures(folder):
+    os.makedirs(folder, exist_ok=True)
+    tone = os.path.join(folder, "tone.mp3")
+
+    def ff(*a):
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error"] + list(a), check=True)
+    ff("-f", "lavfi", "-i", "sine=frequency=440:duration=6", "-c:a", "libmp3lame", "-b:a", "64k", tone)
+    ff("-i", tone, "-f", "segment", "-segment_time", "3", "-c", "copy", os.path.join(folder, "seg%d.mp3"))
+    cover = os.path.join(folder, "cover.jpg")
+    ff("-f", "lavfi", "-i", "color=c=0xd0407a:s=500x500", "-frames:v", "1", cover)
+    big = os.path.join(folder, "big.jpg")
+    ff("-f", "lavfi", "-i", "color=c=0x2060d0:s=1600x1600", "-frames:v", "1", big)
+    FIX.update(folder=folder, tone=tone, cover=cover, big=big)
+    return FIX
+
+
+class H(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *a):
+        pass
+
+    def out(self, code, body, ctype="application/json"):
+        if not isinstance(body, bytes):
+            body = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        u = urllib.parse.urlparse(self.path)
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+        p = u.path
+        base = "http://%s" % self.headers["Host"]
+        CTL["calls"].append(p)
+        db = tracks_db(base)
+        # ---- сайт
+        if p == "/":
+            return self.out(200, b'<html><script crossorigin src="/assets/a.js"></script>'
+                                 b'<script crossorigin src="/assets/b.js"></script></html>', "text/html")
+        if p == "/assets/a.js":
+            return self.out(200, b"var x=1;", "application/javascript")
+        if p == "/assets/b.js":
+            return self.out(200, ('var e={api:"x",client_id:"%s",z:1};' % CID["valid"]).encode(), "application/javascript")
+        # ---- CDN и обложки
+        if p.startswith("/art/"):
+            src = FIX["big"] if "t500x500" in p else FIX["cover"]
+            return self.out(200, open(src, "rb").read(), "image/jpeg")
+        m = re.fullmatch(r"/cdn/(\d+)\.mp3", p)
+        if m:
+            return self.out(200, open(FIX["tone"], "rb").read(), "audio/mpeg")
+        m = re.fullmatch(r"/cdn/(\d+)\.m3u8", p)
+        if m:
+            return self.out(200, ("#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:3,\n/cdn/seg0.mp3\n#EXTINF:3,\n/cdn/seg1.mp3\n#EXT-X-ENDLIST\n").encode(),
+                            "application/vnd.apple.mpegurl")
+        m = re.fullmatch(r"/cdn/seg(\d)\.mp3", p)
+        if m:
+            return self.out(200, open(os.path.join(FIX["folder"], "seg%s.mp3" % m.group(1)), "rb").read(), "audio/mpeg")
+        # ---- LRCLIB
+        m = re.fullmatch(r"/api/get/(\d+)", p)
+        if m:
+            for c in LRC:
+                if c["id"] == int(m.group(1)):
+                    return self.out(200, c)
+            return self.out(404, {"code": 404, "name": "NotFound"})
+        if p == "/api/get":
+            for c in LRC:
+                if c["trackName"].lower() == q.get("track_name", "").lower() and c["artistName"].lower() == q.get("artist_name", "").lower():
+                    return self.out(200, c)
+            return self.out(404, {"code": 404, "name": "NotFound"})
+        if p == "/api/search":
+            tn, an, qq = q.get("track_name", "").lower(), q.get("artist_name", "").lower(), q.get("q", "").lower()
+            rows = []
+            for c in LRC:
+                name = c["trackName"].lower()
+                if (tn and (tn in name or name in tn)) or (qq and (name in qq or qq in name)):
+                    rows.append(c)
+            if tn == "unrelated":
+                rows = [LRC[3]]
+            return self.out(200, rows)
+        # ---- NetEase и lyrics.ovh (дополнительные источники текстов)
+        if p == "/api/search/get":
+            qq = q.get("s", "").lower()
+            rows = [n for n in NETEASE if n["name"].lower() in qq]
+            return self.out(200, {"code": 200, "result": {"songs": [{"id": n["id"], "name": n["name"], "artists": [{"name": n["artist"]}],
+                                                                       "album": {"name": ""}, "duration": n["ms"]} for n in rows], "songCount": len(rows)}})
+        if p == "/api/song/lyric":
+            for n in NETEASE:
+                if str(n["id"]) == q.get("id"):
+                    return self.out(200, {"code": 200, "lrc": {"lyric": n["lrc"]}})
+            return self.out(200, {"code": 200, "nolyric": True})
+        m = re.fullmatch(r"/v1/([^/]+)/([^/]+)", p)
+        if m:
+            a, t = urllib.parse.unquote(m.group(1)), urllib.parse.unquote(m.group(2))
+            if (a, t) in OVH:
+                return self.out(200, {"lyrics": OVH[(a, t)]})
+            return self.out(404, {"error": "No lyrics found"})
+        # ---- SoundCloud API
+        if self.headers.get("Host") and p.startswith(("/search", "/resolve", "/tracks", "/users", "/media")):
+            if q.get("client_id") != CID["valid"]:
+                return self.out(401, {"error": "bad client_id"})
+            if p == "/search/tracks":
+                if CTL["search_fail"]:
+                    return self.out(500, {"error": "boom"})
+                needle = q.get("q", "").lower()
+                hits = [t for t in db.values() if any(w in (t["title"] + " " + t["user"]["username"]).lower() for w in needle.split())]
+                return self.out(200, {"collection": hits[int(q.get("offset", 0)):int(q.get("offset", 0)) + int(q.get("limit", 20))], "next_href": None})
+            if p == "/resolve":
+                url = q["url"]
+                if url.endswith("/sets/my-set"):
+                    return self.out(200, {"kind": "playlist", "title": "My Set", "artwork_url": "%s/art/1001-large.jpg" % base,
+                                          "tracks": [db[1001], {"id": 1002, "kind": "track"}, {"id": 1003, "kind": "track"},
+                                                     {"id": 1004, "kind": "track"}, {"id": 1005, "kind": "track"}]})
+                if url.endswith("/aria-vale"):
+                    return self.out(200, {"kind": "user", "id": 777, "username": "Aria Vale", "avatar_url": ""})
+                m = re.search(r"track-(\d+)$", url)
+                if m and int(m.group(1)) in db:
+                    return self.out(200, db[int(m.group(1))])
+                return self.out(404, {"error": "nf"})
+            if p == "/tracks":
+                ids = [int(x) for x in q.get("ids", "").split(",") if x]
+                return self.out(200, [db[i] for i in ids if i in db])
+            m = re.fullmatch(r"/tracks/(\d+)", p)
+            if m:
+                i = int(m.group(1))
+                return self.out(200, db[i]) if i in db else self.out(404, {})
+            m = re.fullmatch(r"/users/777/(tracks|likes)", p)
+            if m:
+                items = [db[1001], db[1003]]
+                if m.group(1) == "likes":
+                    items = [{"kind": "like", "track": db[1002]}]
+                return self.out(200, {"collection": items, "next_href": None})
+            m = re.fullmatch(r"/media/(\d+)/(progressive|hls)", p)
+            if m:
+                if q.get("track_authorization") != "auth%s" % m.group(1):
+                    return self.out(401, {"error": "auth"})
+                ext = "mp3" if m.group(2) == "progressive" else "m3u8"
+                return self.out(200, {"url": "%s/cdn/%s.%s" % (base, m.group(1), ext)})
+        self.out(404, {"error": "unknown " + p})
+
+
+def start():
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return "http://127.0.0.1:%d" % srv.server_address[1], srv

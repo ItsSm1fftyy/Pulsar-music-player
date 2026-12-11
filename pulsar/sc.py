@@ -1,0 +1,377 @@
+"""Лёгкий клиент SoundCloud на стандартной библиотеке.
+
+Работает так же, как веб-плеер: берёт публичный client_id со страницы сайта,
+ходит в api-v2 и скачивает mp3-поток. Если что-то сломается, ytdlp.py подстрахует.
+"""
+import json
+import os
+import re
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from . import config
+
+
+class SCError(Exception):
+    pass
+
+
+class Cancelled(Exception):
+    pass
+
+
+_HEADERS = {
+    "User-Agent": config.UA,
+    "Accept-Language": "en-US,en;q=0.9",
+}
+_cid_lock = threading.Lock()
+_cid = {"v": None}
+_CID_FILE = os.path.join(config.DATA, "sc_client_id.txt")
+
+USER_SUB = {"tracks": "tracks", "likes": "likes", "popular-tracks": "toptracks", "reposts": "reposts"}
+
+
+def _open(url, headers=None, timeout=25):
+    h = dict(_HEADERS)
+    if headers:
+        h.update(headers)
+    return urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=timeout)
+
+
+def _retry(fn, tries=3):
+    last = None
+    for i in range(tries):
+        try:
+            return fn()
+        except urllib.error.HTTPError as e:
+            last = e
+            if e.code in (401, 403, 404, 400):
+                raise
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
+            last = e
+        time.sleep(0.6 * (i + 1))
+    raise SCError("Нет связи с SoundCloud: %s" % (last,))
+
+
+def fetch_text(url, headers=None, limit=6_000_000):
+    def go():
+        with _open(url, headers) as r:
+            return r.read(limit).decode("utf-8", "replace")
+    return _retry(go)
+
+
+def fetch_bytes(url, limit=8_000_000):
+    def go():
+        with _open(url) as r:
+            return r.read(limit)
+    return _retry(go)
+
+
+# ---------------------------------------------------------------- client_id
+def _discover_client_id():
+    html = fetch_text(config.SC_SITE + "/")
+    srcs = re.findall(r'<script[^>]+src="([^"]+\.js[^"]*)"', html)
+    for src in reversed(srcs):
+        src = urllib.parse.urljoin(config.SC_SITE + "/", src)
+        try:
+            js = fetch_text(src)
+        except (SCError, urllib.error.HTTPError):
+            continue
+        m = re.search(r'client_id\s*:\s*"([0-9a-zA-Z]{32})"', js)
+        if m:
+            return m.group(1)
+    raise SCError("Не удалось получить доступ к SoundCloud (client_id). Обновите Pulsar или установите yt-dlp.")
+
+
+def client_id(force=False):
+    with _cid_lock:
+        if not force and _cid["v"]:
+            return _cid["v"]
+        if not force:
+            try:
+                with open(_CID_FILE, "r") as f:
+                    v = f.read().strip()
+                if re.fullmatch(r"[0-9a-zA-Z]{32}", v):
+                    _cid["v"] = v
+                    return v
+            except OSError:
+                pass
+        v = _discover_client_id()
+        _cid["v"] = v
+        try:
+            with open(_CID_FILE, "w") as f:
+                f.write(v)
+        except OSError:
+            pass
+        return v
+
+
+def api(path, **params):
+    """GET к api-v2. При 401/403 один раз обновляет client_id."""
+    for attempt in (0, 1):
+        q = {k: v for k, v in params.items() if v is not None}
+        q["client_id"] = client_id(force=attempt == 1)
+        url = path if path.startswith("http") else config.SC_API + path
+        url = re.sub(r"([?&])client_id=[^&]*&?", r"\1", url).rstrip("?&")
+        url += ("&" if "?" in url else "?") + urllib.parse.urlencode(q)
+        try:
+            def go():
+                with _open(url, {"Accept": "application/json", "Referer": config.SC_SITE + "/"}) as r:
+                    return json.loads(r.read().decode("utf-8", "replace"))
+            return _retry(go)
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403) and attempt == 0:
+                continue
+            if e.code == 404:
+                raise SCError("Не найдено на SoundCloud (404)")
+            raise SCError("SoundCloud вернул ошибку %s" % e.code)
+        except ValueError:
+            raise SCError("SoundCloud вернул неожиданный ответ")
+    raise SCError("SoundCloud недоступен")
+
+
+# ---------------------------------------------------------------- модель трека
+def _split_title(title, uploader, meta_artist=""):
+    """«Артист - Трек» из названия, иначе артист из метаданных или автор загрузки."""
+    for sep in (" - ", " – ", " — "):
+        if sep in title:
+            a, b = title.split(sep, 1)
+            if a.strip() and b.strip() and len(a) <= 60:
+                return a.strip(), b.strip()
+    return (meta_artist or uploader or "").strip(), title
+
+
+def norm_track(t):
+    user = t.get("user") or {}
+    pm = t.get("publisher_metadata") or {}
+    uploader = user.get("username") or ""
+    raw_title = (t.get("title") or "").strip() or "Без названия"
+    artist, title = _split_title(raw_title, uploader, pm.get("artist") or "")
+    tcs = []
+    for tc in ((t.get("media") or {}).get("transcodings") or []):
+        fmt = tc.get("format") or {}
+        tcs.append({"url": tc.get("url"), "protocol": fmt.get("protocol"),
+                    "mime": fmt.get("mime_type") or "", "preset": tc.get("preset") or ""})
+    return {
+        "sc_id": str(t["id"]) if t.get("id") is not None else None,
+        "title": title,
+        "artist": artist,
+        "uploader": uploader,
+        "album": pm.get("album_title") or "",
+        "duration": (t.get("full_duration") or t.get("duration") or 0) / 1000.0,
+        "cover_url": t.get("artwork_url") or user.get("avatar_url") or "",
+        "url": t.get("permalink_url") or "",
+        "plays": t.get("playback_count") or 0,
+        "policy": t.get("policy") or "",
+        "auth": t.get("track_authorization") or "",
+        "transcodings": tcs,
+    }
+
+
+def public_view(n):
+    """Что отдаём интерфейсу: без служебных ссылок на потоки."""
+    cover = n.get("cover_url") or ""
+    if cover:
+        cover = cover.replace("-large.", "-t200x200.")
+    return {"sc_id": n.get("sc_id"), "title": n["title"], "artist": n.get("artist", ""),
+            "duration": n.get("duration", 0), "cover": cover, "url": n.get("url", ""),
+            "plays": n.get("plays", 0), "snip": n.get("policy") == "SNIP"}
+
+
+def _is_track(t):
+    return isinstance(t, dict) and t.get("kind", "track") == "track" and t.get("policy") != "BLOCK" \
+        and bool(t.get("title"))
+
+
+def search(q, limit=24, offset=0):
+    d = api("/search/tracks", q=q, limit=limit, offset=offset, linked_partitioning=1)
+    return [norm_track(t) for t in d.get("collection") or [] if _is_track(t)]
+
+
+def hydrate(items):
+    """Плейлисты содержат «заглушки» только с id: добираем метаданные пачками по 50."""
+    need = [str(i["id"]) for i in items if isinstance(i, dict) and not i.get("title") and i.get("id") is not None]
+    got = {}
+    for k in range(0, len(need), 50):
+        chunk = need[k:k + 50]
+        try:
+            for t in api("/tracks", ids=",".join(chunk)) or []:
+                got[str(t.get("id"))] = t
+        except SCError:
+            continue
+    res = []
+    for i in items:
+        if not isinstance(i, dict):
+            continue
+        if not i.get("title"):
+            i = got.get(str(i.get("id")))
+        if i and i.get("title"):
+            res.append(i)
+    return res
+
+
+def follow_short(url):
+    host = urllib.parse.urlparse(url).netloc.lower()
+    if host in ("on.soundcloud.com", "m.soundcloud.com", "soundcloud.app.goo.gl"):
+        try:
+            with _open(url) as r:
+                return r.geturl()
+        except (urllib.error.URLError, OSError):
+            return url
+    return url
+
+
+def _paged(path):
+    items, next_url, n = [], None, 0
+    first = True
+    while n < 40:
+        n += 1
+        d = api(path, limit=200, linked_partitioning=1) if first else api(next_url)
+        first = False
+        for it in d.get("collection") or []:
+            if not isinstance(it, dict):
+                continue
+            t = it if it.get("kind") == "track" else (it.get("track") if isinstance(it.get("track"), dict) else None)
+            if t:
+                items.append(t)
+        next_url = d.get("next_href")
+        if not next_url or len(items) >= 1500:
+            break
+    return items
+
+
+_cache = {}
+
+
+def expand(url):
+    """Ссылка на трек, плейлист или профиль → {'kind','title','cover','tracks':[norm]}."""
+    url = url.strip()
+    if "://" not in url:
+        url = "https://" + url
+    url = follow_short(url)
+    hit = _cache.get(url)
+    if hit and time.time() - hit[0] < 600:
+        return hit[1]
+    pu = urllib.parse.urlparse(url)
+    site_host = urllib.parse.urlparse(config.SC_SITE).netloc
+    if not (pu.netloc.endswith("soundcloud.com") or pu.netloc == site_host):
+        raise SCError("Это не ссылка на SoundCloud")
+    parts = [p for p in pu.path.split("/") if p]
+    sub = None
+    target = url
+    if len(parts) == 2 and parts[1] in USER_SUB:
+        sub = parts[1]
+        target = "%s://%s/%s" % (pu.scheme, pu.netloc, parts[0])
+    obj = api("/resolve", url=target)
+    kind = obj.get("kind")
+    if kind == "track":
+        tracks = [obj]
+        res = {"kind": "track", "title": obj.get("title") or "", "cover": obj.get("artwork_url") or ""}
+    elif kind in ("playlist", "system-playlist"):
+        tracks = hydrate(obj.get("tracks") or [])
+        res = {"kind": "playlist", "title": obj.get("title") or "Плейлист",
+               "cover": obj.get("artwork_url") or (tracks[0].get("artwork_url") if tracks else "") or ""}
+    elif kind == "user":
+        ep = USER_SUB.get(sub or "tracks")
+        tracks = hydrate(_paged("/users/%s/%s" % (obj["id"], ep)))
+        label = {"tracks": "треки", "likes": "понравившиеся", "toptracks": "популярное", "reposts": "репосты"}[ep]
+        res = {"kind": "user", "title": "%s: %s" % (obj.get("username") or "SoundCloud", label),
+               "cover": obj.get("avatar_url") or ""}
+    else:
+        raise SCError("Эта ссылка не похожа на трек или плейлист SoundCloud")
+    res["tracks"] = [norm_track(t) for t in tracks if _is_track(t)]
+    _cache[url] = (time.time(), res)
+    while len(_cache) > 3:
+        _cache.pop(next(iter(_cache)))
+    return res
+
+
+def fresh(sc_id):
+    """Свежие данные трека: токены потоков живут недолго."""
+    t = api("/tracks/%s" % sc_id)
+    return norm_track(t)
+
+
+# ---------------------------------------------------------------- скачивание
+def cover_variants(cover_url):
+    """(крупная, маленькая) — у SoundCloud размер задаётся суффиксом в имени."""
+    if not cover_url:
+        return None, None
+    if "-large." in cover_url:
+        return cover_url.replace("-large.", "-t500x500."), cover_url
+    if "-t500x500." in cover_url:
+        return cover_url, cover_url.replace("-t500x500.", "-large.")
+    return cover_url, cover_url
+
+
+def _stream_url(tc, auth):
+    d = api(tc["url"], track_authorization=auth or None)
+    u = d.get("url")
+    if not u:
+        raise SCError("Пустая ссылка на поток")
+    return u
+
+
+def _plan(tcs):
+    prog = [t for t in tcs if t.get("protocol") == "progressive" and "mpeg" in t.get("mime", "")]
+    hls = [t for t in tcs if t.get("protocol") == "hls" and "mpeg" in t.get("mime", "")]
+    return prog + hls
+
+
+def download(info, dest, header=b"", progress=None, cancelled=None):
+    """Скачивает mp3 в dest. Сначала прямой поток, затем HLS-сегменты (mp3 склеиваются байтами)."""
+    plan = _plan(info.get("transcodings") or [])
+    if not plan:
+        raise SCError("У трека нет mp3-потока (возможно, он доступен только по подписке)")
+    last = None
+    for tc in plan:
+        try:
+            url = _stream_url(tc, info.get("auth"))
+            with open(dest, "wb") as out:
+                out.write(header)
+                if tc["protocol"] == "progressive":
+                    _copy_progressive(url, out, progress, cancelled)
+                else:
+                    _copy_hls(url, out, progress, cancelled)
+            return
+        except Cancelled:
+            raise
+        except (SCError, urllib.error.URLError, OSError, ConnectionError, TimeoutError) as e:
+            last = e
+    raise SCError("Не удалось скачать поток: %s" % last)
+
+
+def _copy_progressive(url, out, progress, cancelled):
+    with _open(url, timeout=30) as r:
+        total = int(r.headers.get("Content-Length") or 0)
+        got = 0
+        while True:
+            if cancelled and cancelled():
+                raise Cancelled()
+            chunk = r.read(65536)
+            if not chunk:
+                break
+            out.write(chunk)
+            got += len(chunk)
+            if progress and total:
+                progress(min(0.99, got / total))
+        if got < 1024:
+            raise SCError("Слишком короткий файл")
+
+
+def _copy_hls(url, out, progress, cancelled):
+    pl = fetch_text(url)
+    if "#EXT-X-KEY" in pl and "METHOD=NONE" not in pl:
+        raise SCError("Поток зашифрован")
+    segs = [urllib.parse.urljoin(url, l.strip()) for l in pl.splitlines() if l.strip() and not l.startswith("#")]
+    if not segs:
+        raise SCError("Пустой плейлист HLS")
+    for i, s in enumerate(segs):
+        if cancelled and cancelled():
+            raise Cancelled()
+        out.write(fetch_bytes(s, limit=20_000_000))
+        if progress:
+            progress(min(0.99, (i + 1) / len(segs)))

@@ -1,0 +1,279 @@
+"""Минимальное чтение тегов (ID3, FLAC, MP4) и запись ID3 без внешних библиотек."""
+import os
+import struct
+
+_BR_V1_L3 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0]
+_BR_V1_L2 = [0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 0]
+_BR_V2_L3 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0]
+_SR = {3: [44100, 48000, 32000], 2: [22050, 24000, 16000], 0: [11025, 12000, 8000]}
+
+
+def _syncsafe(b):
+    return ((b[0] & 0x7F) << 21) | ((b[1] & 0x7F) << 14) | ((b[2] & 0x7F) << 7) | (b[3] & 0x7F)
+
+
+def _fix_latin(raw):
+    """Старые русские mp3 часто хранят cp1251 под видом latin-1."""
+    if all(c < 0x80 for c in raw):
+        return raw.decode("ascii")
+    cp = raw.decode("cp1251", "replace")
+    letters = [c for c in cp if c.isalpha()]
+    if letters and sum(1 for c in letters if "Ѐ" <= c <= "ӿ") / len(letters) >= 0.6:
+        return cp
+    return raw.decode("latin-1")
+
+
+def _text(b):
+    if not b:
+        return ""
+    enc, raw = b[0], b[1:]
+    if enc == 0:
+        s = _fix_latin(raw.split(b"\x00")[0])
+    else:
+        codec = {1: "utf-16", 2: "utf-16-be", 3: "utf-8"}.get(enc, "utf-8")
+        s = raw.decode(codec, "replace")
+    return s.split("\x00")[0].strip()
+
+
+def _image(b):
+    """Достаёт картинку из тела APIC/PIC по сигнатуре, не разбирая описание."""
+    cands = [i for i in (b.find(b"\xff\xd8\xff", 0, 1500), b.find(b"\x89PNG", 0, 1500)) if i >= 0]
+    return b[min(cands):] if cands else None
+
+
+def _id3(f, info):
+    h = f.read(10)
+    ver, flags, size = h[3], h[5], _syncsafe(h[6:10])
+    data = f.read(size)
+    pos = 0
+    if flags & 0x40 and ver >= 3 and len(data) >= 4:
+        pos = _syncsafe(data[0:4]) if ver == 4 else int.from_bytes(data[0:4], "big") + 4
+    hdr = 6 if ver == 2 else 10
+    while pos + hdr <= len(data):
+        if ver == 2:
+            fid = data[pos:pos + 3].decode("latin-1")
+            fsz = int.from_bytes(data[pos + 3:pos + 6], "big")
+        else:
+            fid = data[pos:pos + 4].decode("latin-1")
+            fsz = _syncsafe(data[pos + 4:pos + 8]) if ver == 4 else int.from_bytes(data[pos + 4:pos + 8], "big")
+        if not fid.strip("\x00") or fsz <= 0:
+            break
+        body = data[pos + hdr:pos + hdr + fsz]
+        pos += hdr + fsz
+        if fid in ("TIT2", "TT2") and not info["title"]:
+            info["title"] = _text(body)
+        elif fid in ("TPE1", "TP1") and not info["artist"]:
+            info["artist"] = _text(body)
+        elif fid in ("TALB", "TAL") and not info["album"]:
+            info["album"] = _text(body)
+        elif fid in ("APIC", "PIC") and not info["cover"]:
+            info["cover"] = _image(body)
+    return 10 + size
+
+
+def _mp3_duration(f, start, total):
+    f.seek(start)
+    buf = f.read(8192)
+    i = 0
+    while i + 4 <= len(buf):
+        if buf[i] == 0xFF and (buf[i + 1] & 0xE0) == 0xE0:
+            b1, b2, b3 = buf[i + 1], buf[i + 2], buf[i + 3]
+            ver = (b1 >> 3) & 3          # 3 = MPEG1, 2 = MPEG2, 0 = MPEG2.5
+            layer = (b1 >> 1) & 3        # 1 = L3, 2 = L2
+            bri, sri = (b2 >> 4) & 15, (b2 >> 2) & 3
+            if ver == 1 or layer not in (1, 2) or bri in (0, 15) or sri == 3:
+                i += 1
+                continue
+            sr = _SR[ver][sri]
+            if ver == 3:
+                br = (_BR_V1_L3 if layer == 1 else _BR_V1_L2)[bri] * 1000
+                spf = 1152
+            else:
+                br = _BR_V2_L3[bri] * 1000
+                spf = 576 if layer == 1 else 1152
+            mono = (b3 >> 6) == 3
+            side = (17 if mono else 32) if ver == 3 else (9 if mono else 17)
+            tag = buf[i + 4 + side:i + 8 + side]
+            if tag in (b"Xing", b"Info") and len(buf) >= i + 4 + side + 12:
+                fl = int.from_bytes(buf[i + 8 + side:i + 12 + side], "big")
+                if fl & 1:
+                    frames = int.from_bytes(buf[i + 12 + side:i + 16 + side], "big")
+                    return frames * spf / sr
+            vb = buf[i + 36:i + 40]
+            if vb == b"VBRI" and len(buf) >= i + 50:
+                frames = int.from_bytes(buf[i + 46:i + 50], "big")
+                return frames * spf / sr
+            if br:
+                return max(0, total - i - start) * 8.0 / br
+            return 0.0
+        i += 1
+    return 0.0
+
+
+def _flac(f, info):
+    f.seek(4)
+    while True:
+        h = f.read(4)
+        if len(h) < 4:
+            break
+        last, typ, ln = h[0] & 0x80, h[0] & 0x7F, int.from_bytes(h[1:4], "big")
+        if typ in (0, 4, 6) and ln < 40_000_000:
+            body = f.read(ln)
+        else:
+            f.seek(ln, 1)
+            body = b""
+        if typ == 0 and len(body) >= 18:
+            v = int.from_bytes(body[10:18], "big")
+            sr, total = (v >> 44) & 0xFFFFF, v & 0xFFFFFFFFF
+            if sr:
+                info["duration"] = total / sr
+        elif typ == 4 and len(body) >= 8:
+            p = 4 + struct.unpack("<I", body[:4])[0]
+            n = struct.unpack("<I", body[p:p + 4])[0]
+            p += 4
+            for _ in range(n):
+                if p + 4 > len(body):
+                    break
+                cl = struct.unpack("<I", body[p:p + 4])[0]
+                kv = body[p + 4:p + 4 + cl].decode("utf-8", "replace")
+                p += 4 + cl
+                k, _, v = kv.partition("=")
+                k = k.upper()
+                if k == "TITLE" and not info["title"]:
+                    info["title"] = v.strip()
+                elif k in ("ARTIST", "ALBUMARTIST") and not info["artist"]:
+                    info["artist"] = v.strip()
+                elif k == "ALBUM" and not info["album"]:
+                    info["album"] = v.strip()
+        elif typ == 6 and not info["cover"]:
+            try:
+                p = 4
+                ml = struct.unpack(">I", body[p:p + 4])[0]
+                p += 4 + ml
+                dl = struct.unpack(">I", body[p:p + 4])[0]
+                p += 4 + dl + 16
+                dn = struct.unpack(">I", body[p:p + 4])[0]
+                info["cover"] = body[p + 4:p + 4 + dn]
+            except (struct.error, IndexError):
+                pass
+        if last:
+            break
+
+
+def _mp4_items(buf, start, end, info, depth=0):
+    pos = start
+    while pos + 8 <= end:
+        size, name = struct.unpack(">I4s", buf[pos:pos + 8])
+        hdr = 8
+        if size == 1 and pos + 16 <= end:
+            size = struct.unpack(">Q", buf[pos + 8:pos + 16])[0]
+            hdr = 16
+        if size < hdr:
+            break
+        body_s, body_e = pos + hdr, min(pos + size, end)
+        if name in (b"moov", b"udta", b"ilst", b"trak") and depth < 6:
+            _mp4_items(buf, body_s, body_e, info, depth + 1)
+        elif name == b"meta" and depth < 6:
+            _mp4_items(buf, body_s + 4, body_e, info, depth + 1)
+        elif name == b"mvhd":
+            ver = buf[body_s]
+            if ver == 1 and body_e - body_s >= 32:
+                ts, du = struct.unpack(">IQ", buf[body_s + 20:body_s + 32])
+            elif body_e - body_s >= 20:
+                ts, du = struct.unpack(">II", buf[body_s + 12:body_s + 20])
+            else:
+                ts, du = 0, 0
+            if ts:
+                info["duration"] = du / ts
+        elif name in (b"\xa9nam", b"\xa9ART", b"\xa9alb", b"covr"):
+            d = body_s
+            if d + 16 <= body_e and buf[d + 4:d + 8] == b"data":
+                payload = buf[d + 16:body_e]
+                if name == b"covr":
+                    info["cover"] = info["cover"] or payload
+                else:
+                    key = {b"\xa9nam": "title", b"\xa9ART": "artist", b"\xa9alb": "album"}[name]
+                    info[key] = info[key] or payload.decode("utf-8", "replace").strip()
+        pos += size
+
+
+def _mp4(f, info):
+    f.seek(0, 2)
+    total = f.tell()
+    pos = 0
+    while pos + 8 <= total:
+        f.seek(pos)
+        h = f.read(16)
+        size, name = struct.unpack(">I4s", h[:8])
+        if size == 1:
+            size = struct.unpack(">Q", h[8:16])[0]
+        elif size == 0:
+            size = total - pos
+        if size < 8:
+            break
+        if name == b"moov" and size < 64_000_000:
+            f.seek(pos)
+            _mp4_items(f.read(size), 0, size, info)
+            break
+        pos += size
+
+
+def read_tags(path):
+    info = {"title": "", "artist": "", "album": "", "duration": 0.0, "cover": None}
+    try:
+        total = os.path.getsize(path)
+        with open(path, "rb") as f:
+            head = f.read(12)
+            f.seek(0)
+            if head[:3] == b"ID3":
+                end = _id3(f, info)
+                info["duration"] = _mp3_duration(f, end, total)
+            elif head[:4] == b"fLaC":
+                _flac(f, info)
+            elif head[4:8] == b"ftyp":
+                _mp4(f, info)
+            elif path.lower().endswith(".mp3"):
+                info["duration"] = _mp3_duration(f, 0, total)
+    except (OSError, ValueError, IndexError, struct.error):
+        pass
+    return info
+
+
+def guess_from_name(path):
+    """«Артист - Название.mp3» → (артист, название)."""
+    stem = os.path.splitext(os.path.basename(path))[0].replace("_", " ").strip()
+    for sep in (" - ", " – ", " — "):
+        if sep in stem:
+            a, b = stem.split(sep, 1)
+            if a.strip() and b.strip():
+                return a.strip(), b.strip()
+    return "", stem
+
+
+def image_ext(data):
+    return "png" if data[:4] == b"\x89PNG" else "jpg"
+
+
+def build_id3(title, artist, album, cover=None):
+    """ID3v2.3: чтобы скачанные файлы выглядели нормально и в других плеерах."""
+    def frame(fid, body):
+        return fid + struct.pack(">I", len(body)) + b"\x00\x00" + body
+
+    def txt(s):
+        return b"\x01" + s.encode("utf-16")
+
+    frames = b""
+    if title:
+        frames += frame(b"TIT2", txt(title))
+    if artist:
+        frames += frame(b"TPE1", txt(artist))
+    if album:
+        frames += frame(b"TALB", txt(album))
+    if cover:
+        mime = b"image/png" if cover[:4] == b"\x89PNG" else b"image/jpeg"
+        frames += frame(b"APIC", b"\x00" + mime + b"\x00\x03\x00" + cover)
+    if not frames:
+        return b""
+    n = len(frames)
+    size = bytes([(n >> 21) & 0x7F, (n >> 14) & 0x7F, (n >> 7) & 0x7F, n & 0x7F])
+    return b"ID3\x03\x00\x00" + size + frames

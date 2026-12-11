@@ -1,0 +1,717 @@
+"""HTTP-сервер плеера: стандартная библиотека, только 127.0.0.1."""
+import json
+import mimetypes
+import os
+import re
+import subprocess
+import sys
+import threading
+import traceback
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from . import config, core, db as dbmod, jobs as jobsmod, launcher, lyrics, sc, tags, ytdlp
+
+mimetypes.add_type("text/javascript", ".js")
+mimetypes.add_type("font/woff", ".woff")
+mimetypes.add_type("image/svg+xml", ".svg")
+
+ROUTES = []
+shutdown_event = threading.Event()
+
+
+class ApiError(Exception):
+    def __init__(self, msg, code=400):
+        super().__init__(msg)
+        self.code = code
+
+
+def route(method, pattern):
+    rx = re.compile(pattern)
+
+    def deco(fn):
+        ROUTES.append((method, rx, fn))
+        return fn
+    return deco
+
+
+class Pulsar:
+    """Общее состояние приложения."""
+
+    def __init__(self):
+        config.ensure_dirs()
+        self.settings = config.Settings()
+        self.db = dbmod.DB(config.DB_PATH)
+        self.jobs = jobsmod.Jobs(lambda: max(1, min(4, int(self.settings.get("concurrency", 2) or 2))))
+        self.lib = core.Library(self.db, self.settings, self.jobs)
+        self.lib.cleanup_leftovers()
+        self.port = 0
+
+    def rev(self):
+        return self.db.rev
+
+
+APP = None
+
+
+def rss_mb():
+    """Память процесса сервера в МБ (для вкладки «Система»)."""
+    try:
+        if sys.platform.startswith("linux"):
+            with open("/proc/self/statm") as f:
+                return int(f.read().split()[1]) * os.sysconf("SC_PAGE_SIZE") / 1048576
+        if sys.platform == "win32":
+            import ctypes
+            from ctypes import wintypes
+
+            class PMC(ctypes.Structure):
+                _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD),
+                            ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
+                            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                            ("QuotaNonPagedPoolUsage", ctypes.c_size_t), ("PagefileUsage", ctypes.c_size_t),
+                            ("PeakPagefileUsage", ctypes.c_size_t)]
+            pmc = PMC()
+            pmc.cb = ctypes.sizeof(PMC)
+            h = ctypes.windll.kernel32.GetCurrentProcess()
+            ctypes.windll.psapi.GetProcessMemoryInfo(h, ctypes.byref(pmc), pmc.cb)
+            return pmc.WorkingSetSize / 1048576
+        out = subprocess.run(["ps", "-o", "rss=", "-p", str(os.getpid())], capture_output=True, text=True)
+        return int(out.stdout.strip()) / 1024
+    except Exception:  # noqa: BLE001
+        return 0.0
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "Pulsar"
+
+    def log_message(self, *a):
+        pass
+
+    # ------------------------------------------------------------ диспетчер
+    def do_GET(self):
+        self.dispatch("GET")
+
+    def do_HEAD(self):
+        self.dispatch("GET", head=True)
+
+    def do_POST(self):
+        self.dispatch("POST")
+
+    def do_PUT(self):
+        self.dispatch("PUT")
+
+    def do_PATCH(self):
+        self.dispatch("PATCH")
+
+    def do_DELETE(self):
+        self.dispatch("DELETE")
+
+    def guard(self, method):
+        host = (self.headers.get("Host") or "").lower()
+        port = str(APP.port)
+        if host not in ("127.0.0.1:" + port, "localhost:" + port):
+            self.fail(403, "Запрещено")
+            return False
+        if method != "GET":
+            origin = self.headers.get("Origin")
+            if origin and origin.lower() not in ("http://127.0.0.1:" + port, "http://localhost:" + port):
+                self.fail(403, "Запрещено")
+                return False
+            if self.headers.get("X-Pulsar") != "1":
+                self.fail(403, "Нужен заголовок X-Pulsar")
+                return False
+        return True
+
+    def dispatch(self, method, head=False):
+        self.head = head
+        self.body_left = int(self.headers.get("Content-Length") or 0)
+        try:
+            if not self.guard(method):
+                return
+            u = urllib.parse.urlparse(self.path)
+            self.q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+            for m, rx, fn in ROUTES:
+                if m == method:
+                    mt = rx.fullmatch(u.path)
+                    if mt:
+                        return fn(self, *mt.groups())
+            self.fail(404, "Не найдено")
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
+            self.close_connection = True
+        except ApiError as e:
+            self.fail(e.code, str(e))
+        except (sc.SCError, lyrics.LyricsError, ValueError) as e:
+            self.fail(502 if not isinstance(e, ValueError) else 400, str(e))
+        except Exception as e:  # noqa: BLE001
+            traceback.print_exc()
+            try:
+                self.fail(500, "%s: %s" % (type(e).__name__, e))
+            except OSError:
+                pass
+
+    # ------------------------------------------------------------ ответы
+    def read_body(self, limit=5_000_000):
+        n = self.body_left
+        if n > limit:
+            raise ApiError("Слишком большой запрос", 413)
+        data = self.rfile.read(n) if n else b""
+        self.body_left = 0
+        return data
+
+    def json_body(self):
+        raw = self.read_body()
+        if not raw:
+            return {}
+        try:
+            d = json.loads(raw.decode("utf-8"))
+        except ValueError:
+            raise ApiError("Неверный JSON")
+        return d if isinstance(d, dict) else {}
+
+    def send_bytes(self, code, body, ctype, extra=None):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        if self.body_left:
+            self.send_header("Connection", "close")
+            self.close_connection = True
+        self.end_headers()
+        if not self.head:
+            self.wfile.write(body)
+
+    def json(self, obj, code=200):
+        body = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        self.send_bytes(code, body, "application/json; charset=utf-8", {"Cache-Control": "no-store"})
+
+    def fail(self, code, msg):
+        self.json({"error": msg}, code)
+
+    def send_file(self, path, ctype, cache="no-cache"):
+        size = os.path.getsize(path)
+        start, end, code = 0, size - 1, 200
+        rng = self.headers.get("Range")
+        if rng and rng.startswith("bytes="):
+            a, _, b = rng[6:].split(",")[0].strip().partition("-")
+            try:
+                if a == "":
+                    start = max(0, size - int(b))
+                else:
+                    start = int(a)
+                    end = min(int(b), size - 1) if b else size - 1
+            except ValueError:
+                start, end = 0, size - 1
+            if start > end or start >= size:
+                self.send_response(416)
+                self.send_header("Content-Range", "bytes */%d" % size)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            code = 206
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Cache-Control", cache)
+        self.send_header("Content-Length", str(end - start + 1))
+        if code == 206:
+            self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
+        self.end_headers()
+        if self.head:
+            return
+        with open(path, "rb") as f:
+            f.seek(start)
+            left = end - start + 1
+            while left > 0:
+                chunk = f.read(min(65536, left))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                left -= len(chunk)
+
+
+# ================================================================ статика
+@route("GET", r"/")
+def index(h):
+    h.send_file(os.path.join(config.WEB, "index.html"), "text/html; charset=utf-8")
+
+
+@route("GET", r"/static/(.+)")
+def static(h, rel):
+    rel = urllib.parse.unquote(rel)
+    full = os.path.normpath(os.path.join(config.WEB, rel))
+    if not full.startswith(config.WEB + os.sep) or not os.path.isfile(full):
+        raise ApiError("Не найдено", 404)
+    ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
+    if ctype.startswith("text/") or ctype.endswith("javascript"):
+        ctype += "; charset=utf-8"
+    cache = "public, max-age=31536000, immutable" if rel.startswith("fonts/") else "no-cache"
+    h.send_file(full, ctype, cache)
+
+
+# ================================================================ состояние
+@route("GET", r"/api/ping")
+def ping(h):
+    h.json({"app": "pulsar", "version": config.VERSION})
+
+
+@route("GET", r"/api/state")
+def state(h):
+    h.json({"tracks": APP.db.public_tracks(), "playlists": APP.db.playlists(),
+            "settings": APP.settings.all(), "rev": APP.rev()})
+
+
+@route("GET", r"/api/jobs")
+def jobs_list(h):
+    h.json({"jobs": APP.jobs.views(), "rev": APP.rev(), "active": APP.jobs.active()})
+
+
+@route("POST", r"/api/jobs/cancel")
+def jobs_cancel(h):
+    d = h.json_body()
+    APP.jobs.cancel(d.get("id"))
+    h.json({"ok": True})
+
+
+@route("POST", r"/api/jobs/clear")
+def jobs_clear(h):
+    h.read_body()
+    APP.jobs.clear_finished()
+    h.json({"ok": True})
+
+
+def _browsers():
+    """Какие браузеры найдены, какой выбран в настройках и какой реально откроется при следующем запуске."""
+    found = launcher.detect()
+    pref = APP.settings.get("browser") or "auto"
+    active, _ = launcher.choose(pref)
+    return {"found": [{"id": k, "label": launcher.LABELS[k]} for k in found], "pref": pref, "active": active}
+
+
+@route("GET", r"/api/status")
+def status(h):
+    h.json({"version": config.VERSION, "python": sys.version.split()[0], "rss_mb": round(rss_mb(), 1),
+            "ytdlp": ytdlp.version() if ytdlp.available() else None, "data": config.DATA,
+            "tracks": len(APP.db.public_tracks()), "threads": threading.active_count(),
+            "jobs": APP.jobs.active(), "browsers": _browsers()})
+
+
+@route("POST", r"/api/settings")
+def settings_save(h):
+    APP.settings.replace(h.json_body())
+    h.json({"ok": True})
+
+
+@route("POST", r"/api/shutdown")
+def shutdown(h):
+    h.read_body()
+    h.json({"ok": True})
+    shutdown_event.set()
+
+
+@route("POST", r"/api/open-folder")
+def open_folder(h):
+    h.read_body()
+    path = config.MUSIC
+    try:
+        if sys.platform == "win32":
+            os.startfile(path)  # noqa: S606
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", path])
+        else:
+            subprocess.Popen(["xdg-open", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+    h.json({"path": path})
+
+
+# ================================================================ файлы
+def _track_or_404(tid):
+    tr = APP.db.track(int(tid))
+    if not tr:
+        raise ApiError("Трек не найден", 404)
+    return tr
+
+
+@route("GET", r"/api/audio/(\d+)")
+def audio(h, tid):
+    tr = _track_or_404(tid)
+    path = APP.lib.audio_path(tr)
+    if not os.path.isfile(path):
+        raise ApiError("Файл не найден на диске", 404)
+    ext = os.path.splitext(path)[1].lower()
+    h.send_file(path, config.MIME.get(ext, "application/octet-stream"), "no-store")
+
+
+def _sniff(data_head):
+    return "image/png" if data_head[:4] == b"\x89PNG" else "image/jpeg"
+
+
+@route("GET", r"/api/cover/(\d+)")
+def cover_get(h, tid):
+    tid = int(tid)
+    small = h.q.get("s") == "1"
+    p = APP.lib.cover_path(tid, small and not h.q.get("raw"))
+    if not p:
+        raise ApiError("Нет обложки", 404)
+    with open(p, "rb") as f:
+        head = f.read(4)
+    h.send_file(p, _sniff(head), "public, max-age=86400")
+
+
+@route("PUT", r"/api/cover/(\d+)")
+def cover_put(h, tid):
+    """Интерфейс присылает ужатые обложки: сначала маленькую (?s=1), затем крупную с ?final=1."""
+    tid = int(tid)
+    _track_or_404(tid)
+    data = h.read_body(8_000_000)
+    if len(data) < 100:
+        raise ApiError("Пустая обложка")
+    name = "%d_s.jpg" % tid if h.q.get("s") == "1" else "%d.jpg" % tid
+    with open(os.path.join(config.COVERS, name), "wb") as f:
+        f.write(data)
+    if h.q.get("final") == "1":
+        APP.db.update_track(tid, cover=2)
+    h.json({"ok": True})
+
+
+# ---------------------------------------------------------------- свой фон (картинка или GIF)
+BG_TYPES = {b"GIF8": ("gif", "image/gif"), b"\x89PNG": ("png", "image/png"), b"RIFF": ("webp", "image/webp")}
+
+
+def _bg_path():
+    for ext in ("gif", "png", "jpg", "webp"):
+        p = os.path.join(config.DATA, "background." + ext)
+        if os.path.isfile(p):
+            return p, ext
+    return None, None
+
+
+@route("GET", r"/api/background")
+def bg_get(h):
+    p, ext = _bg_path()
+    if not p:
+        raise ApiError("Фон не загружен", 404)
+    h.send_file(p, {"gif": "image/gif", "png": "image/png", "webp": "image/webp"}.get(ext, "image/jpeg"), "no-cache")
+
+
+@route("PUT", r"/api/background")
+def bg_put(h):
+    data = h.read_body(40_000_000)
+    head = data[:4]
+    if head in BG_TYPES:
+        ext = BG_TYPES[head][0]
+        if ext == "webp" and data[8:12] != b"WEBP":
+            raise ApiError("Нужна картинка: GIF, PNG, JPG или WebP")
+    elif head[:3] == b"\xff\xd8\xff":
+        ext = "jpg"
+    else:
+        raise ApiError("Нужна картинка: GIF, PNG, JPG или WebP")
+    old, _ = _bg_path()
+    if old:
+        os.remove(old)
+    with open(os.path.join(config.DATA, "background." + ext), "wb") as f:
+        f.write(data)
+    h.json({"ok": True, "type": ext, "size": len(data)})
+
+
+@route("DELETE", r"/api/background")
+def bg_delete(h):
+    p, _ = _bg_path()
+    if p:
+        os.remove(p)
+    h.json({"ok": True})
+
+
+@route("POST", r"/api/upload")
+def upload(h):
+    name = os.path.basename(urllib.parse.unquote(h.q.get("name", "track.mp3")))
+    ext = os.path.splitext(name)[1].lower()
+    if ext not in config.AUDIO_EXT:
+        raise ApiError("Формат %s не поддерживается" % (ext or "без расширения"), 415)
+    n = h.body_left
+    if n <= 0:
+        raise ApiError("Пустой файл")
+    dest = core.unique_path(config.MUSIC, core.sanitize(os.path.splitext(name)[0], 140) + ext)
+    part = dest + ".part"
+    try:
+        with open(part, "wb") as out:
+            left = n
+            while left > 0:
+                chunk = h.rfile.read(min(65536, left))
+                if not chunk:
+                    raise ConnectionResetError()
+                out.write(chunk)
+                left -= len(chunk)
+        h.body_left = 0
+        os.replace(part, dest)
+    except BaseException:
+        try:
+            os.remove(part)
+        except OSError:
+            pass
+        raise
+    tr, _ = APP.lib.import_file(dest, managed=True)
+    if APP.settings.get("auto_lyrics", True):
+        APP.lib.queue_lyrics(tr["id"])
+    h.json({"track": APP.db.public_track(tr["id"])})
+
+
+@route("POST", r"/api/scan")
+def scan(h):
+    d = h.json_body()
+    path = (d.get("path") or "").strip().strip('"')
+    if not path:
+        raise ApiError("Укажите путь к папке")
+    if not os.path.isdir(os.path.expanduser(path)):
+        raise ApiError("Папка не найдена: %s" % path)
+    job = APP.jobs.add("scan", "Папка: %s" % path[-50:], lambda j: APP.lib.scan_folder(j, path))
+    h.json({"job": job.id})
+
+
+# ================================================================ треки
+@route("PATCH", r"/api/tracks/(\d+)")
+@route("POST", r"/api/tracks/(\d+)")
+def track_patch(h, tid):
+    tr = _track_or_404(tid)
+    d = h.json_body()
+    fields = {}
+    for k in ("title", "artist", "album"):
+        if isinstance(d.get(k), str):
+            fields[k] = d[k].strip()
+    if "title" in fields and not fields["title"]:
+        fields.pop("title")
+    if "fav" in d:
+        fields["fav"] = 1 if d["fav"] else 0
+    if isinstance(d.get("lyr_off"), (int, float)):
+        fields["lyr_off"] = max(-30.0, min(30.0, float(d["lyr_off"])))
+    if isinstance(d.get("duration"), (int, float)) and d["duration"] > 0:
+        fields["duration"] = float(d["duration"])
+    if isinstance(d.get("lyr_scale"), (int, float)):
+        fields["lyr_scale"] = round(max(0.5, min(2.0, float(d["lyr_scale"]))), 4)
+    if "fx" in d:  # скорость и реверберация хранятся у каждого трека отдельно
+        fx = dbmod.normalize_fx(d["fx"])
+        fields["fx"] = json.dumps(fx, separators=(",", ":")) if fx else ""
+    if "vol" in d:  # своя громкость трека; null — вернуть общую
+        v = d["vol"]
+        fields["vol"] = round(max(0.0, min(1.0, float(v))), 4) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    if d.get("played"):
+        fields["plays"] = tr["plays"] + 1
+    APP.db.update_track(tr["id"], **fields)
+    h.json({"ok": True})
+
+
+@route("DELETE", r"/api/tracks/(\d+)")
+def track_delete(h, tid):
+    _track_or_404(tid)
+    APP.lib.delete_track(int(tid), delete_file=h.q.get("files", "1") == "1")
+    h.json({"ok": True})
+
+
+# ================================================================ тексты
+@route("GET", r"/api/lyrics/(\d+)")
+def lyrics_get(h, tid):
+    _track_or_404(tid)
+    h.json(APP.lib.read_lyrics(int(tid)))
+
+
+@route("PUT", r"/api/lyrics/(\d+)")
+def lyrics_put(h, tid):
+    _track_or_404(tid)
+    d = h.json_body()
+    kind = APP.lib.save_lyrics(int(tid), d.get("text") or "")
+    h.json({"kind": kind})
+
+
+@route("POST", r"/api/lyrics/(\d+)/find")
+def lyrics_find(h, tid):
+    h.read_body()
+    h.json(APP.lib.find_lyrics(int(tid), force=True))
+
+
+@route("GET", r"/api/lyrics/(\d+)/candidates")
+def lyrics_candidates(h, tid):
+    tr = _track_or_404(tid)
+    items = lyrics.candidates(tr["title"], tr["artist"], tr["album"], tr["duration"], query=h.q.get("q"),
+                              more=bool(APP.lib.settings.get("lyrics_more", True)))
+    h.json({"items": items, "current": tr["lyr_match"]})
+
+
+@route("POST", r"/api/lyrics/(\d+)/use")
+def lyrics_use(h, tid):
+    _track_or_404(tid)
+    d = h.json_body()
+    raw = d.get("id")
+    if isinstance(raw, str) and re.fullmatch(r"ne:\d{1,15}", raw):
+        rid = raw
+    else:
+        try:
+            rid = int(raw)
+        except (TypeError, ValueError):
+            raise ApiError("Не указан текст")
+    meta = {k: d.get(k) for k in ("artist", "title", "duration") if isinstance(d.get(k), (str, int, float))}
+    res = APP.lib.use_lyrics(int(tid), rid, meta)
+    h.json({"kind": res["kind"], "match": res["match"]})
+
+
+@route("POST", r"/api/lyrics/(\d+)/link")
+def lyrics_link(h, tid):
+    _track_or_404(tid)
+    d = h.json_body()
+    h.json(APP.lib.link_lyrics(int(tid), d.get("url") or ""))
+
+
+@route("POST", r"/api/lyrics/find-missing")
+def lyrics_missing(h):
+    d = h.json_body()
+    states = ("", "none") if d.get("retry") else ("",)
+    rows = APP.db.q("SELECT id FROM tracks WHERE lyrics IN (%s)" % ",".join("?" * len(states)), states)
+    for r in rows:
+        APP.lib.queue_lyrics(r["id"])
+    h.json({"queued": len(rows)})
+
+
+# ================================================================ SoundCloud
+@route("GET", r"/api/sc/search")
+def sc_search(h):
+    q = (h.q.get("q") or "").strip()
+    if not q:
+        raise ApiError("Пустой запрос")
+    limit = max(1, min(50, int(h.q.get("limit", 24))))
+    offset = max(0, int(h.q.get("offset", 0)))
+    h.json({"results": APP.lib.sc_search(q, limit, offset)})
+
+
+@route("GET", r"/api/sc/lookup")
+def sc_lookup(h):
+    url = (h.q.get("url") or "").strip()
+    if not url:
+        raise ApiError("Вставьте ссылку")
+    res = APP.lib.sc_expand(url)
+    items = []
+    for n in res["tracks"]:
+        v = sc.public_view(n)
+        d = APP.db.find_dupe(n.get("sc_id") or None, n.get("url") or None)
+        v["lib"] = d["id"] if d else None
+        items.append(v)
+    cover = (res.get("cover") or "").replace("-large.", "-t200x200.")
+    h.json({"kind": res["kind"], "title": res["title"], "cover": cover, "count": len(items),
+            "known": sum(1 for i in items if i["lib"]), "tracks": items[:200]})
+
+
+@route("POST", r"/api/sc/add")
+def sc_add(h):
+    d = h.json_body()
+    sc_id = str(d.get("sc_id") or "")
+    url = d.get("url") or ""
+    if not sc_id and not url:
+        raise ApiError("Не указан трек")
+    info = {"sc_id": sc_id, "title": d.get("title") or "Без названия", "artist": d.get("artist") or "",
+            "album": "", "duration": float(d.get("duration") or 0), "cover_url": d.get("cover") or "",
+            "url": url, "policy": "SNIP" if d.get("snip") else "", "auth": "", "transcodings": []}
+    if d.get("cover"):
+        info["cover_url"] = d["cover"].replace("-t200x200.", "-large.")
+    job = APP.lib.enqueue_sc(info)
+    h.json({"job": job.id})
+
+
+@route("POST", r"/api/sc/quickadd")
+def sc_quickadd(h):
+    d = h.json_body()
+    q = (d.get("q") or "").strip()
+    if not q:
+        raise ApiError("Пустой запрос")
+    rows = APP.lib.sc_search_raw(q, 5)
+    if not rows:
+        raise ApiError("На SoundCloud ничего не найдено по запросу «%s»" % q, 404)
+    n = rows[0]
+    job = APP.lib.enqueue_sc(n)
+    h.json({"job": job.id, "title": n["title"], "artist": n["artist"]})
+
+
+@route("POST", r"/api/sc/import")
+def sc_import(h):
+    d = h.json_body()
+    url = (d.get("url") or "").strip()
+    if not url:
+        raise ApiError("Вставьте ссылку на плейлист")
+    pid = d.get("playlist_id")
+    job = APP.lib.enqueue_import(url, d.get("name"), int(pid) if pid is not None else None)
+    h.json({"job": job.id})
+
+
+# ================================================================ плейлисты
+def _pl_or_404(pid):
+    r = APP.db.one("SELECT * FROM playlists WHERE id=?", (int(pid),))
+    if not r:
+        raise ApiError("Плейлист не найден", 404)
+    return r
+
+
+@route("POST", r"/api/playlists")
+def pl_create(h):
+    d = h.json_body()
+    name = (d.get("name") or "").strip() or "Новый плейлист"
+    pid = APP.db.add_playlist(name)
+    for i, tid in enumerate(d.get("ids") or []):
+        APP.db.playlist_add(pid, int(tid), i)
+    h.json({"id": pid})
+
+
+@route("PATCH", r"/api/playlists/(\d+)")
+def pl_rename(h, pid):
+    _pl_or_404(pid)
+    name = (h.json_body().get("name") or "").strip()
+    if not name:
+        raise ApiError("Пустое название")
+    APP.db.x("UPDATE playlists SET name=? WHERE id=?", (name, int(pid)))
+    h.json({"ok": True})
+
+
+@route("DELETE", r"/api/playlists/(\d+)")
+def pl_delete(h, pid):
+    _pl_or_404(pid)
+    APP.db.x("DELETE FROM playlist_tracks WHERE playlist_id=?", (int(pid),))
+    APP.db.x("DELETE FROM playlists WHERE id=?", (int(pid),))
+    h.json({"ok": True})
+
+
+@route("POST", r"/api/playlists/(\d+)/add")
+def pl_add(h, pid):
+    _pl_or_404(pid)
+    for tid in h.json_body().get("ids") or []:
+        APP.db.playlist_add(int(pid), int(tid))
+    h.json({"ok": True})
+
+
+@route("POST", r"/api/playlists/(\d+)/remove")
+def pl_remove(h, pid):
+    _pl_or_404(pid)
+    for tid in h.json_body().get("ids") or []:
+        APP.db.x("DELETE FROM playlist_tracks WHERE playlist_id=? AND track_id=?", (int(pid), int(tid)))
+    h.json({"ok": True})
+
+
+@route("POST", r"/api/playlists/(\d+)/order")
+def pl_order(h, pid):
+    _pl_or_404(pid)
+    APP.db.playlist_reorder(int(pid), [int(x) for x in h.json_body().get("ids") or []])
+    h.json({"ok": True})
+
+
+# ================================================================ запуск
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+    request_queue_size = 16
+
+
+def create_server(port):
+    global APP
+    threading.stack_size(2 * 1024 * 1024)  # потоки обработчиков легче по памяти
+    APP = Pulsar()
+    srv = Server(("127.0.0.1", port), Handler)
+    APP.port = srv.server_address[1]
+    return srv

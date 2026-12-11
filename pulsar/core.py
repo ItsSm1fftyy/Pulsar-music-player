@@ -1,0 +1,398 @@
+"""Логика библиотеки: файлы, обложки, тексты, добавление с SoundCloud."""
+import os
+import re
+import shutil
+import threading
+import time
+import urllib.error
+
+from . import config, lyrics, sc, tags, ytdlp
+
+
+def sanitize(name, limit=110):
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "", name).strip(" .")
+    name = re.sub(r"\s+", " ", name)
+    return name[:limit].strip(" .") or "track"
+
+
+def unique_path(folder, filename):
+    base, ext = os.path.splitext(filename)
+    p = os.path.join(folder, filename)
+    n = 2
+    while os.path.exists(p):
+        p = os.path.join(folder, "%s (%d)%s" % (base, n, ext))
+        n += 1
+    return p
+
+
+class Library:
+    def __init__(self, db, settings, jobs):
+        self.db = db
+        self.settings = settings
+        self.jobs = jobs
+        self.import_lock = threading.Lock()
+        self._expand_cache = {}
+
+    # ---------------------------------------------------------- пути
+    def audio_path(self, track):
+        f = track["file"]
+        return f if os.path.isabs(f) else os.path.join(config.MUSIC, f)
+
+    def cover_path(self, tid, small=False):
+        if small:
+            p = os.path.join(config.COVERS, "%d_s.jpg" % tid)
+            if os.path.exists(p):
+                return p
+        p = os.path.join(config.COVERS, "%d.jpg" % tid)
+        return p if os.path.exists(p) else None
+
+    def lyrics_path(self, tid):
+        for ext in ("lrc", "txt"):
+            p = os.path.join(config.LYRICS, "%d.%s" % (tid, ext))
+            if os.path.exists(p):
+                return p
+        return None
+
+    # ---------------------------------------------------------- локальные файлы
+    def import_file(self, path, managed=True):
+        rel = os.path.relpath(path, config.MUSIC) if managed else os.path.abspath(path)
+        dupe = self.db.find_dupe(file=rel)
+        if dupe:
+            return dupe, False
+        t = tags.read_tags(path)
+        guess_artist, guess_title = tags.guess_from_name(path)
+        title = t["title"] or guess_title
+        artist = t["artist"] or guess_artist
+        tid = self.db.add_track(title=title, artist=artist, album=t["album"], duration=t["duration"],
+                                file=rel, cover=0, source="local")
+        if t["cover"]:
+            self.write_cover(tid, t["cover"], None)
+        return self.db.track(tid), True
+
+    def write_cover(self, tid, main, small):
+        """small=None — оригинал без ужатия (интерфейс сам сделает лёгкие копии)."""
+        with open(os.path.join(config.COVERS, "%d.jpg" % tid), "wb") as f:
+            f.write(main)
+        if small:
+            with open(os.path.join(config.COVERS, "%d_s.jpg" % tid), "wb") as f:
+                f.write(small)
+        self.db.update_track(tid, cover=2 if small else 1)
+
+    def scan_folder(self, job, folder):
+        folder = os.path.abspath(os.path.expanduser(folder))
+        if not os.path.isdir(folder):
+            raise ValueError("Папка не найдена: %s" % folder)
+        files = []
+        for root, _dirs, names in os.walk(folder):
+            for n in sorted(names):
+                if os.path.splitext(n)[1].lower() in config.AUDIO_EXT:
+                    files.append(os.path.join(root, n))
+        added = 0
+        new_ids = []
+        for i, p in enumerate(files):
+            if job.cancelled():
+                break
+            job.stage = "%d из %d" % (i + 1, len(files))
+            job.progress = (i + 1) / max(1, len(files))
+            try:
+                tr, is_new = self.import_file(p, managed=False)
+            except OSError:
+                continue
+            if is_new:
+                added += 1
+                new_ids.append(tr["id"])
+        job.stage = "Добавлено: %d" % added
+        if self.settings.get("auto_lyrics", True):
+            for tid in new_ids:
+                self.queue_lyrics(tid)
+        return added
+
+    # ---------------------------------------------------------- тексты
+    def find_lyrics(self, tid, force=True):
+        tr = self.db.track(tid)
+        if not tr:
+            raise ValueError("Трек не найден")
+        if not force and tr["lyrics"] in ("synced", "plain"):
+            return {"kind": tr["lyrics"], "text": self.read_lyrics(tid)["text"]}
+        res = lyrics.find(tr["title"], tr["artist"], tr["album"], tr["duration"], more=bool(self.settings.get("lyrics_more", True)))
+        if res["kind"] in ("synced", "plain"):
+            self._store_found(tr, res)
+        else:
+            self.db.update_track(tid, lyrics="none", lyr_match="", lyr_dur=0, lyr_scale=1)
+        return res
+
+    def _store_found(self, tr, res):
+        """Сохраняет найденный текст и сведения о том, что это за запись и как подогнать таймкоды."""
+        scale = lyrics.auto_scale(tr["title"], tr["duration"], res.get("duration"))
+        self.save_lyrics(tr["id"], res["text"], res["kind"], meta={"match": res["match"], "dur": res.get("duration") or 0, "scale": scale})
+
+    def use_lyrics(self, tid, rid, meta=None):
+        """Пользователь выбрал вариант текста из списка (LRCLIB или NetEase)."""
+        tr = self.db.track(tid)
+        if not tr:
+            raise ValueError("Трек не найден")
+        res = lyrics.fetch(rid, meta)
+        if not res:
+            raise ValueError("Такого текста нет" if isinstance(rid, str) else "В LRCLIB нет такого текста")
+        self._store_found(tr, res)
+        return res
+
+    def link_lyrics(self, tid, text):
+        """Текст по ссылке LRCLIB. Одна запись применяется сразу, ссылка поиска возвращает список для выбора."""
+        tr = self.db.track(tid)
+        if not tr:
+            raise ValueError("Трек не найден")
+        got = lyrics.from_link(text, tr["title"], tr["artist"], tr["duration"])
+        if got["mode"] == "list":
+            return {"applied": False, "items": got["items"]}
+        self._store_found(tr, got["res"])
+        return {"applied": True, "kind": got["res"]["kind"], "match": got["res"]["match"]}
+
+    def save_lyrics(self, tid, text, kind=None, meta=None):
+        """meta=None: текст правили руками, масштаб и сдвиг остаются как были."""
+        text = (text or "").replace("\r\n", "\n").strip()
+        for ext in ("lrc", "txt"):
+            try:
+                os.remove(os.path.join(config.LYRICS, "%d.%s" % (tid, ext)))
+            except OSError:
+                pass
+        if not text:
+            self.db.update_track(tid, lyrics="none", lyr_match="", lyr_dur=0, lyr_scale=1)
+            return "none"
+        if kind is None:
+            kind = "synced" if len(re.findall(r"^\s*\[\d+:\d+(?:[.:]\d+)?\]", text, re.M)) >= 2 else "plain"
+        with open(os.path.join(config.LYRICS, "%d.%s" % (tid, "lrc" if kind == "synced" else "txt")),
+                  "w", encoding="utf-8") as f:
+            f.write(text)
+        if meta is None:
+            self.db.update_track(tid, lyrics=kind, lyr_match="вручную")
+        else:
+            self.db.update_track(tid, lyrics=kind, lyr_match=meta["match"], lyr_dur=meta["dur"], lyr_scale=meta["scale"])
+        return kind
+
+    def read_lyrics(self, tid):
+        p = self.lyrics_path(tid)
+        if not p:
+            return {"kind": "none", "text": "", "match": "", "rec_dur": 0, "scale": 1}
+        tr = self.db.track(tid) or {}
+        with open(p, "r", encoding="utf-8", errors="replace") as f:
+            return {"kind": "synced" if p.endswith(".lrc") else "plain", "text": f.read(),
+                    "match": tr.get("lyr_match", ""), "rec_dur": tr.get("lyr_dur", 0), "scale": tr.get("lyr_scale", 1)}
+
+    def queue_lyrics(self, tid):
+        tr = self.db.track(tid)
+        if not tr:
+            return None
+
+        def run(job):
+            job.stage = "Ищу текст"
+            res = self.find_lyrics(tid, force=False)
+            job.stage = {"synced": "Текст найден", "plain": "Найден текст без таймингов"}.get(res["kind"], "Текста нет")
+        return self.jobs.add("lyrics", "Текст: %s" % tr["title"], run)
+
+    # ---------------------------------------------------------- SoundCloud
+    def sc_search_raw(self, q, limit=24, offset=0):
+        try:
+            return sc.search(q, limit, offset)
+        except sc.SCError as first:
+            if not ytdlp.available():
+                raise sc.SCError("%s. %s" % (first, ytdlp.HINT))
+            return ytdlp.search(q, limit, offset)
+
+    def sc_search(self, q, limit=24, offset=0):
+        out = []
+        for n in self.sc_search_raw(q, limit, offset):
+            v = sc.public_view(n)
+            dupe = self.db.find_dupe(n.get("sc_id") or None, n.get("url") or None)
+            v["lib"] = dupe["id"] if dupe else None
+            out.append(v)
+        return out
+
+    def sc_expand(self, url):
+        now = time.time()
+        for k in [k for k, (ts, _) in self._expand_cache.items() if now - ts > 600]:
+            self._expand_cache.pop(k, None)
+        if url in self._expand_cache:
+            return self._expand_cache[url][1]
+        try:
+            res = sc.expand(url)
+        except sc.SCError as first:
+            if not ytdlp.available():
+                raise sc.SCError("%s. %s" % (first, ytdlp.HINT))
+            res = ytdlp.expand(url)
+        if len(self._expand_cache) >= 3:
+            self._expand_cache.pop(next(iter(self._expand_cache)))
+        self._expand_cache[url] = (now, res)
+        return res
+
+    def enqueue_sc(self, info, playlist_id=None, pos=None):
+        label = ("%s – %s" % (info["artist"], info["title"])) if info.get("artist") else info["title"]
+
+        def run(job):
+            return self.add_sc(job, info, playlist_id, pos)
+        return self.jobs.add("download", label, run, sc_id=info.get("sc_id"), playlist=playlist_id)
+
+    def enqueue_import(self, url, name=None, playlist_id=None):
+        """Импорт плейлиста. С playlist_id докачивает новые треки в уже существующий плейлист."""
+        def run(job):
+            job.stage = "Читаю плейлист"
+            res = self.sc_expand(url)
+            tracks = res["tracks"]
+            if not tracks:
+                raise ValueError("В плейлисте нет доступных треков")
+            if playlist_id is not None:
+                if not self.db.one("SELECT id FROM playlists WHERE id=?", (playlist_id,)):
+                    raise ValueError("Плейлист не найден")
+                pid = playlist_id
+            else:
+                pid = self.db.add_playlist((name or res["title"]).strip() or "Плейлист SoundCloud", url)
+            job.meta["playlist"] = pid
+            for i, n in enumerate(tracks):
+                if job.cancelled():
+                    break
+                job.progress = (i + 1) / len(tracks)
+                job.stage = "В очередь: %d из %d" % (i + 1, len(tracks))
+                self.enqueue_sc(n, pid, None if playlist_id is not None else i)
+            job.stage = "Поставлено в загрузку: %d" % len(tracks)
+            return pid
+        return self.jobs.add("import", "Импорт: %s" % url.split("soundcloud.com/")[-1][:60], run)
+
+    def add_sc(self, job, info, playlist_id=None, pos=None):
+        dupe = self.db.find_dupe(info.get("sc_id") or None, info.get("url") or None)
+        if dupe:
+            if playlist_id is not None:
+                self.db.playlist_add(playlist_id, dupe["id"], pos)
+            job.stage = "Уже в библиотеке"
+            return dupe["id"]
+
+        info = dict(info)
+        if info.get("sc_id"):
+            job.stage = "Читаю данные трека"
+            try:  # свежие метаданные и токен доступа: данные из очереди могли устареть
+                fresh = sc.norm_track(sc.api("/tracks/%s" % info["sc_id"]))
+                for k in ("album", "policy", "auth", "transcodings", "uploader"):
+                    info[k] = fresh[k] or info.get(k)
+                for k in ("duration", "cover_url", "url", "artist"):
+                    info[k] = info.get(k) or fresh[k]
+            except sc.SCError:
+                pass
+
+        cover_big = cover_small = None
+        try:
+            big, small = sc.cover_variants(info.get("cover_url"))
+            if big:
+                cover_big = sc.fetch_bytes(big)
+                try:
+                    cover_small = sc.fetch_bytes(small)
+                except (urllib.error.URLError, OSError):
+                    cover_small = cover_big
+        except (urllib.error.URLError, OSError, ValueError):
+            cover_big = cover_small = None
+
+        title, artist = info["title"], info.get("artist") or ""
+        stem = sanitize("%s - %s" % (artist, title) if artist else title)
+        tag = info.get("sc_id") or str(int(time.time()))
+        dest = os.path.join(config.MUSIC, "%s [%s].mp3" % (stem, tag))
+        part = dest + ".part"
+        id3 = tags.build_id3(title, artist, info.get("album", ""), cover_big)
+        job.stage = "Скачиваю"
+        job.progress = 0.0
+
+        def prog(f):
+            job.progress = f
+        used_fallback = False
+        try:
+            if not info.get("transcodings") and not info.get("sc_id"):
+                raise sc.SCError("нет данных о потоке")
+            sc.download(info, part, id3, prog, job.cancelled)
+        except sc.Cancelled:
+            self._rm(part)
+            raise
+        except (sc.SCError, urllib.error.URLError, OSError) as e:
+            self._rm(part)
+            if not ytdlp.available() or not info.get("url"):
+                raise sc.SCError("%s. %s" % (e, ytdlp.HINT))
+            job.stage = "Запасной способ (yt-dlp)"
+            job.progress = None
+            work = os.path.join(config.TMP, "job%d" % job.id)
+            try:
+                res = ytdlp.download(info["url"], work, job.cancelled)
+                ext = os.path.splitext(res["path"])[1] or ".mp3"
+                dest = unique_path(config.MUSIC, "%s [%s]%s" % (stem, tag, ext))
+                shutil.move(res["path"], dest)
+                used_fallback = True
+                if not artist and res.get("artist"):
+                    artist = res["artist"]
+                info = dict(info, duration=info.get("duration") or res.get("duration") or 0,
+                            cover_url=info.get("cover_url") or res.get("cover_url") or "")
+            finally:
+                shutil.rmtree(work, ignore_errors=True)
+        if not used_fallback:
+            os.replace(part, dest)
+
+        dur = info.get("duration") or 0
+        if not dur or info.get("policy") == "SNIP":
+            dur = tags.read_tags(dest)["duration"] or dur
+        with self.import_lock:
+            dupe = self.db.find_dupe(info.get("sc_id") or None, info.get("url") or None)
+            if dupe:
+                self._rm(dest)
+                tid = dupe["id"]
+            else:
+                tid = self.db.add_track(title=title, artist=artist, album=info.get("album", ""), duration=dur,
+                                        file=os.path.relpath(dest, config.MUSIC), cover=0, source="soundcloud",
+                                        sc_id=info.get("sc_id") or None, sc_url=info.get("url") or None)
+        if not dupe:
+            if cover_big:
+                self.write_cover(tid, cover_big, cover_small)
+            elif used_fallback and info.get("cover_url"):
+                try:
+                    data = sc.fetch_bytes(info["cover_url"])
+                    self.write_cover(tid, data, None)
+                except (urllib.error.URLError, OSError):
+                    pass
+        if playlist_id is not None:
+            self.db.playlist_add(playlist_id, tid, pos)
+        if self.settings.get("auto_lyrics", True) and not dupe:
+            job.stage = "Ищу текст"
+            job.progress = None
+            try:
+                res = self.find_lyrics(tid, force=False)
+                job.stage = {"synced": "Готово, текст найден", "plain": "Готово, текст без таймингов"}.get(
+                    res["kind"], "Готово, текста нет")
+            except lyrics.LyricsError:
+                job.stage = "Готово, текст не найден (нет связи с LRCLIB)"
+        else:
+            job.stage = "Готово"
+        return tid
+
+    @staticmethod
+    def _rm(path):
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+    # ---------------------------------------------------------- удаление
+    def delete_track(self, tid, delete_file=True):
+        tr = self.db.track(tid)
+        if not tr:
+            return
+        if delete_file and not os.path.isabs(tr["file"]):
+            self._rm(self.audio_path(tr))
+        for p in (self.cover_path(tid), os.path.join(config.COVERS, "%d_s.jpg" % tid), self.lyrics_path(tid)):
+            if p:
+                self._rm(p)
+        self.db.delete_track(tid)
+
+    def cleanup_leftovers(self):
+        for folder in (config.MUSIC, config.TMP):
+            try:
+                for n in os.listdir(folder):
+                    p = os.path.join(folder, n)
+                    if n.endswith(".part"):
+                        self._rm(p)
+                    elif folder == config.TMP and os.path.isdir(p):
+                        shutil.rmtree(p, ignore_errors=True)
+            except OSError:
+                pass
