@@ -60,13 +60,23 @@ const fs = {
   async rmdir(dir) { await quiet(Filesystem.rmdir(opt(dir, { recursive: true }))); },
 };
 
+// Сообщения Java о сбоях сети переводим на человеческий язык
+function netMessage(e) {
+  const m = (e && e.message) || String(e);
+  if (/Unable to resolve host|UnknownHost|No address associated/i.test(m)) return 'нет интернета (адрес сервера не находится)';
+  if (/timed? ?out/i.test(m)) return 'сервер долго не отвечает';
+  if (/Failed to connect|Connection refused|Network is unreachable|ENETUNREACH|ECONNREFUSED/i.test(m)) return 'нет соединения с сервером';
+  if (/reset|abort|unexpected end of stream|closed/i.test(m)) return 'соединение оборвалось';
+  return m;
+}
+
 const http = {
   async request({ url, method = 'GET', headers = {}, type = 'text', timeout = 25000 }) {
     let r;
     try {
       r = await CapacitorHttp.request({ url, method, headers, responseType: type === 'bytes' ? 'arraybuffer' : type === 'json' ? 'json' : 'text',
         connectTimeout: Math.min(timeout, 15000), readTimeout: timeout });
-    } catch (e) { throw new NetError(e && e.message ? e.message : String(e)); }
+    } catch (e) { throw new NetError(netMessage(e)); }
     const h = {};
     for (const [k, v] of Object.entries(r.headers || {})) h[k.toLowerCase()] = v;
     let data = r.data;

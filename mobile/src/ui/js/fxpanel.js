@@ -397,7 +397,7 @@ function buildSp() {
   spEl.replaceChildren(
     h('header', {}, h('span', {}, 'Пространство'), h('span', { class: 'hd-r' }, h('button', { class: 'icon-btn sm', 'aria-label': 'Закрыть', html: icon('close'), onclick: () => toggleSp(false) }))),
     scope, note, ...rows.map((r) => r.row),
-    h('div', { class: 'pop-note soft' }, 'Звук по кругу и пространственный звук лучше всего слышны в наушниках.'),
+    h('div', { class: 'pop-note soft' }, 'Пространственный звук слышен только в наушниках: динамики телефона стоят рядом, и разница между каналами пропадает. Звук по кругу в динамиках слышен как плавный переход слева направо.'),
     h('div', { class: 'pop-h' }, 'Готовые варианты'), chips);
   const paint = () => {
     const c = fx.spaceState(), t = S.cur;

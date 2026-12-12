@@ -60,12 +60,14 @@ function paint() {
     const pct = j.progress == null ? null : Math.round(j.progress * 100);
     return h('div', { class: 'job ' + j.state },
       h('div', { class: 'j-top' }, h('b', { title: j.title }, j.title),
-        live ? h('button', { class: 'icon-btn sm', 'aria-label': 'Отменить', title: 'Отменить', html: icon('close'), onclick: () => cancel(j.id) }) : null),
+        live ? h('button', { class: 'icon-btn sm', 'aria-label': 'Отменить', title: 'Отменить', html: icon('close'), onclick: () => cancel(j.id) })
+          : j.state === 'error' && j.kind !== 'import' ? h('button', { class: 'icon-btn sm', 'aria-label': 'Повторить', title: 'Повторить', html: icon('refresh'), onclick: () => retry(j.id) }) : null),
       h('div', { class: 'j-st' }, j.state === 'running' && pct != null && j.kind === 'download' ? `${text} ${pct}%` : text),
       j.state === 'running' ? h('div', { class: 'bar' + (pct == null ? ' ind' : ''), style: pct == null ? null : { '--p': pct + '%' } }, h('i')) : null);
   }));
 }
 
+async function retry(id) { try { await post('/api/jobs/retry', { id }); } catch (e) { toast(e.message, 'err'); } startPolling(); }
 async function cancel(id) { try { await post('/api/jobs/cancel', id == null ? {} : { id }); } catch (e) { toast(e.message, 'err'); } startPolling(); }
 
 export function closeJobs() { $('#jobs-pop').classList.remove('open'); }

@@ -123,6 +123,8 @@ route('POST', '/api/jobs/cancel', ({ body }) => {
   return { ok: true };
 });
 
+route('POST', '/api/jobs/retry', ({ body }) => ({ ok: app.jobs.retry(json(body).id) }));
+
 route('POST', '/api/jobs/clear', () => { app.jobs.clearFinished(); return { ok: true }; });
 
 route('GET', '/api/status', () => ({

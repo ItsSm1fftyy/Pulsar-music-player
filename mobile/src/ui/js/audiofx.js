@@ -152,6 +152,8 @@ export function applyReverb() {
 // Как и эквалайзер, настройка общая или своя у трека (fx.space). Ширина: середина и бока стерео (M/S),
 // бока усиливаются. Эхо: задержка с затухающими повторами, повторы чуть темнее. Звук по кругу (8D):
 // источник вращается вокруг головы через HRTF-панораму; HRTF подключается, только пока круг включён.
+// HRTF даёт разницу каналов в несколько децибел: в наушниках её хватает, а в динамиках телефона она теряется
+// (динамики рядом, звук смешивается). Поэтому поверх неё звук ещё и уводится панорамой в такт кругу.
 export const SPACE_KEYS = ['width', 'echo', 'echoTime', 'orbit', 'orbitSec'];
 export const spaceOwn = () => !!(trackFx && trackFx.space);
 export function spaceState() {
@@ -187,9 +189,11 @@ function buildSpace(ctx) {
   lfoS.connect(gx); lfoC.connect(gz);
   if (panner.positionX) { panner.positionX.value = 0; panner.positionZ.value = 0; gx.connect(panner.positionX); gz.connect(panner.positionZ); }
   lfoS.start(); lfoC.start();
+  const pan = ctx.createStereoPanner(), panDepth = G(0);   // тот же синус, что двигает источник по оси X
+  lfoS.connect(panDepth); panDepth.connect(pan.pan);
   echoOut.connect(orbDry); orbDry.connect(output);
-  panner.connect(orbWet); orbWet.connect(output);
-  return { input, output, LL, RL, RR, LR, delay, fb, echoWet, orbDry, orbWet, panner, echoOut, lfoS, lfoC, hrtf: false };
+  panner.connect(pan); pan.connect(orbWet); orbWet.connect(output);
+  return { input, output, LL, RL, RR, LR, delay, fb, echoWet, orbDry, orbWet, panner, panDepth, echoOut, lfoS, lfoC, hrtf: false };
 }
 
 export function applySpace() {
@@ -201,7 +205,7 @@ export function applySpace() {
   const f = 1 / s.orbitSec;
   set(sp.lfoS.frequency, f); set(sp.lfoC.frequency, f);
   if (s.orbit > 0.005 && !sp.hrtf) { sp.echoOut.connect(sp.panner); sp.hrtf = true; }
-  set(sp.orbDry.gain, 1 - s.orbit * 0.85); set(sp.orbWet.gain, s.orbit * 1.15);
+  set(sp.orbDry.gain, 1 - s.orbit * 0.85); set(sp.orbWet.gain, s.orbit * 1.15); set(sp.panDepth.gain, s.orbit * 0.75);
   if (s.orbit <= 0.005 && sp.hrtf) {
     setTimeout(() => { if (g && g.sp.hrtf && spaceState().orbit <= 0.005) { try { g.sp.echoOut.disconnect(g.sp.panner); } catch (e) { /* */ } g.sp.hrtf = false; } }, 300);
   }

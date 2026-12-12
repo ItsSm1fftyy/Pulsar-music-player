@@ -161,12 +161,17 @@ const band = h('div', { id: 'm-ly-band' });
 $('.np-cover-wrap').after(band);
 const lyV = $('#ly-view');
 let lineNow = '';
+const vizSlots = [$('#scope-wrap'), $('#bars')];
 function syncLyLine(force) {
-  let val = '';
+  let val = '', cut = '';
   if (phone.matches && !lyMode && band.offsetParent) {
     const vr = lyV.getBoundingClientRect(), br = band.getBoundingClientRect();
     if (vr.height > 0) val = ((br.top + br.height / 2 - vr.top) / vr.height).toFixed(3);
+    // под полосой визуализатора текст гаснет, чтобы строки не ложились на волну и столбики
+    const slot = vizSlots.find((el) => el && el.offsetParent && el.getBoundingClientRect().height > 0);
+    if (slot && vr.height > 0) cut = Math.round(slot.getBoundingClientRect().top - vr.top) + 'px';
   }
+  if (cut) lyV.style.setProperty('--ly-cut', cut); else lyV.style.removeProperty('--ly-cut');
   if (val === lineNow && !force) return;
   lineNow = val;
   if (val) lyV.style.setProperty('--ly-line', val); else lyV.style.removeProperty('--ly-line');

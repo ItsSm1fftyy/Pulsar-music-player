@@ -140,9 +140,16 @@ body.m-sheet #m-scrim { display: block; }
   .scope-wrap { flex: none; width: 100%; height: var(--scope-h); }
   /* визуализатор скромнее, место отдано обложке */
   body[data-viz="scope"] .np-left { --scope-h: 4.25rem; }
-  #bars { height: 13vh; }
-  /* слои: столбики спектра — под текстом песни, обложка и осциллограф — над ним */
-  .np-cover-wrap, .scope-wrap { z-index: 1; }
+  /* Столбики и волна — не поверх всего экрана, а своей полосой под текстом, как осциллограф */
+  #bars { position: relative; inset: auto; flex: none; width: 100%; height: 4.25rem; }
+  body[data-viz="ring"] #bars, body[data-viz="off"] #bars { display: none; }
+  /* Кольцо: на узком окне компьютерная версия его прячет, здесь возвращаем. Обложка в этом виде чуть меньше,
+     чтобы кольцо помещалось по ширине; маска для колонки с текстом здесь не нужна. */
+  #ring { display: block; -webkit-mask-image: none !important; mask-image: none !important; }
+  body[data-viz="ring"] .np-cover-wrap { width: min(74vw, 52vh, var(--wrap-fit, 100vh)); }
+  /* слои: кольцо — под текстом песни, обложка и осциллограф — над ним */
+  .np-cover { position: relative; z-index: 1; }
+  .scope-wrap { z-index: 1; }
   body.m-ly .np-left { display: none; }
   .np-right { display: none; }
   body.m-ly .np-right, body.m-ly #np.np-solo .np-right { display: flex; }
@@ -155,7 +162,8 @@ body.m-sheet #m-scrim { display: block; }
     top: calc(var(--sa-t) + 3.9rem); bottom: var(--deck-h); pointer-events: none; }
   body:not(.m-ly):not(.m-lyflow) #ly-view { visibility: hidden; }
   body:not(.m-ly) #ly-view { padding: 0 1.1rem;
-    -webkit-mask-image: linear-gradient(transparent, #000 9%, #000 90%, transparent); mask-image: linear-gradient(transparent, #000 9%, #000 90%, transparent); }
+    --ly-fade: linear-gradient(transparent, #000 9%, #000 calc(var(--ly-cut, 100%) - 1.6rem), transparent var(--ly-cut, 100%));
+    -webkit-mask-image: var(--ly-fade); mask-image: var(--ly-fade); }
   body:not(.m-ly) .ly { font-size: calc(1.45rem * var(--ly-size)); text-align: center; transform-origin: center; }
   body:not(.m-ly) .ly:not(.now) { opacity: .55; }
   /* предупреждение о тексте без таймингов — в правом верхнем углу, вместо подписи «Сейчас играет» */
@@ -217,7 +225,9 @@ body.m-sheet #m-scrim { display: block; }
   .pop, #fx-pop { width: auto; max-height: 85vh; padding: 1.6rem 1.25rem calc(var(--sa-b) + 1.25rem); transform-origin: bottom center; }
   .pop.open, #jobs-pop.open { animation: sheetIn calc(.34s * var(--speed)) var(--ease); }
   #jobs-pop { z-index: 60; max-height: 70vh; padding: .9rem 0 var(--sa-b); }
-  #jobs-pop header { padding: .5rem 1rem .5rem 1.25rem; }
+  #jobs-pop header { padding: .5rem 1rem .5rem 1.25rem; gap: .75rem; }
+  #jobs-pop header > span:last-child { display: flex; gap: .4rem; flex: none; }
+  #jobs-pop header .btn { height: 2.5rem; padding: 0 .95rem; font: 600 .88rem/1 var(--f-text); letter-spacing: 0; }
   #jobs-pop .j-list { padding: .2rem .75rem 1rem; }
   .job { padding: .7rem .6rem; }
 

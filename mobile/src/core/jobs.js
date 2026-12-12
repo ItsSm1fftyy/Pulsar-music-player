@@ -1,6 +1,8 @@
 // Очередь фоновых задач (загрузки, импорт плейлистов, поиск текстов).
 // Одновременно выполняется не больше limitFn() задач, остальные ждут.
 
+const NET_RETRIES = [10, 30, 60];
+
 export class Cancelled extends Error {
   constructor() { super('Отменено'); }
 }
@@ -17,6 +19,7 @@ class Job {
     this.stage = '';
     this.error = '';
     this.result = null;
+    this.netTries = 0;
     this._cancel = false;
     this.ts = Date.now();
   }
@@ -39,6 +42,8 @@ export class Jobs {
     this.items = new Map();
     this.running = 0;
     this.nextId = 1;
+    this.waiting = 0;     // задачи, которые ждут повтора после сбоя сети
+    this.netDelays = NET_RETRIES;   // паузы перед повторами, с (в проверках короче)
     this.onIdle = null;   // вызывается, когда все задачи закончились
   }
 
@@ -66,7 +71,7 @@ export class Jobs {
       this._run(job).finally(() => {
         this.running -= 1;
         this._pump();
-        if (!this.running && !this.queue.length && this.onIdle) this.onIdle();
+        if (!this.running && !this.queue.length && !this.waiting && this.onIdle) this.onIdle();
       });
     }
   }
@@ -79,12 +84,37 @@ export class Jobs {
       job.progress = 1;
     } catch (e) {
       if (e instanceof Cancelled) job.state = 'cancelled';
+      else if (e && e.net && job.kind !== 'import' && job.netTries < this.netDelays.length && !job._cancel) this._later(job);
       else {
         job.state = 'error';
         job.error = (e && e.message) || String(e);
         if (!e || !e.expected) console.warn('Задача завершилась с ошибкой:', job.title, e);
       }
     }
+  }
+
+  // Пропала сеть (телефон уснул, сменил Wi-Fi): ставим задачу обратно в очередь через 10, 30, 60 с
+  _later(job) {
+    const sec = this.netDelays[job.netTries++];
+    job.state = 'queued'; job.progress = 0; job.stage = `Нет связи, повторю через ${sec} с`;
+    this.waiting += 1;
+    setTimeout(() => {
+      this.waiting -= 1;
+      if (job._cancel) { job.state = 'cancelled'; return; }
+      job.stage = '';
+      this.queue.push(job);
+      this._pump();
+    }, sec * 1000);
+  }
+
+  // кнопка «Повторить» у задачи с ошибкой
+  retry(id) {
+    const job = this.items.get(id);
+    if (!job || job.state !== 'error') return false;
+    Object.assign(job, { state: 'queued', error: '', stage: '', progress: 0, netTries: 0, _cancel: false });
+    this.queue.push(job);
+    this._pump();
+    return true;
   }
 
   cancel(id = null) {

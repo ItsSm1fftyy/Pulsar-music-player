@@ -25,7 +25,10 @@ async function open(url, extra, type = 'text', timeout = 25000) {
   return r;
 }
 
-async function retry(fn, tries = 3) {
+// Сетевую ошибку помечаем: очередь задач сама повторит такую загрузку чуть позже
+const netError = (msg) => { const e = new SCError(msg); e.net = true; return e; };
+
+async function retry(fn, tries = 4) {
   let last = null;
   for (let i = 0; i < tries; i++) {
     try {
@@ -37,9 +40,10 @@ async function retry(fn, tries = 3) {
       } else if (e instanceof NetError) last = e;
       else throw e;
     }
-    await sleep(600 * (i + 1));
+    if (i < tries - 1) await sleep(last instanceof NetError ? 1000 * 2 ** i : 600 * (i + 1));   // сеть: 1, 2, 4 с
   }
-  throw new SCError(`Нет связи с SoundCloud: ${last && last.message}`);
+  const msg = `Нет связи с SoundCloud: ${last && last.message}`;
+  throw last instanceof NetError ? netError(msg) : new SCError(msg);
 }
 
 export const fetchText = (url, extra) => retry(async () => (await open(url, extra, 'text')).data);
@@ -297,6 +301,7 @@ export async function download(info, rel, meta = {}, progress = null, cancelled 
       throw e;
     }
   }
+  if (last && (last.net || last instanceof NetError)) throw netError(last.net ? last.message : `Нет связи с SoundCloud: ${last.message}`);
   throw new SCError(`Не удалось скачать поток: ${last && last.message}`);
 }
 

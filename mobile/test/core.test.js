@@ -16,6 +16,7 @@ import * as ms from './mock-services.js';
 import { nodePlatform } from './node-platform.js';
 import { concat, ascii, equal } from '../src/core/bytes.js';
 import * as sc from '../src/core/sc.js';
+import { Jobs } from '../src/core/jobs.js';
 
 const fails = [];
 function check(name, cond, extra = '') {
@@ -384,6 +385,23 @@ test('логика плеера на заглушках', async () => {
     check('если в LRCLIB есть текст с таймингами, он и остаётся', r.id === 1, r);
     r = await ly.find('Midnight Drive', 'Ghost Signal', '', 6, '', true);
     check('в LRCLIB только простой текст, других вариантов нет → остаётся простой', r.kind === 'plain' && r.id === 2, r);
+
+    console.log('== сбой сети при загрузке');
+    {
+      const q = new Jobs(() => 2); q.netDelays = [0.05, 0.05];
+      const netFail = () => { const e = new Error('Нет связи с SoundCloud: нет интернета'); e.net = true; e.expected = true; return e; };
+      let calls = 0;
+      const a = q.add('download', 'сеть вернулась', async () => { calls += 1; if (calls < 3) throw netFail(); return 7; });
+      const b = q.add('download', 'сети так и нет', async () => { throw netFail(); });
+      await q.idle(5000);
+      check('после сбоя сети загрузка повторяется сама и проходит', a.state === 'done' && a.result === 7 && calls === 3, a.view());
+      check('если сеть не вернулась, задача с ошибкой после всех повторов', b.state === 'error' && b.netTries === 2, b.view());
+      let ok = false;
+      const c = q.add('download', 'кнопка повторить', async () => { if (!ok) { ok = true; throw new Error('сломалось'); } return 1; });
+      await q.idle(5000);
+      check('ошибка не сети сразу остаётся ошибкой', c.state === 'error' && c.netTries === 0, c.view());
+      check('«Повторить» перезапускает задачу с ошибкой', q.retry(c.id) && (await q.idle(5000)) && c.state === 'done', c.view());
+    }
 
     console.log('== плейлисты и сохранение на диск');
     [s, d] = await call('POST', '/api/playlists', { name: 'Мой', ids: [nr.id, localId] });
