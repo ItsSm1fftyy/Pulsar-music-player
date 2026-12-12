@@ -4,7 +4,7 @@
 
 ## Установка
 
-**Windows:** скачайте `Pulsar Setup.exe` со страницы [Releases](https://github.com/ItsSm1fftyy/Pulsar-music-player/releases) и запустите. Установщик проверит, установлен ли Python 3.8 или новее.
+**Windows:** скачайте `Pulsar-Setup.exe` со страницы [Releases](https://github.com/ItsSm1fftyy/Pulsar-music-player/releases) и запустите. Установщик проверит, установлен ли Python 3.8 или новее.
 
 **Android:** там же лежит `Pulsar-<версия>.apk` (Android 8.0+, интерфейс на русском, украинском, английском, немецком и испанском). Код телефонной версии и инструкция по сборке находятся в ветке [`android`](https://github.com/ItsSm1fftyy/Pulsar-music-player/tree/android), папка `mobile/`.
 
