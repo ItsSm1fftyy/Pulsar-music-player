@@ -24,6 +24,15 @@ const body = document.body;
 /* global __PULSAR_DEBUG__ */
 if (typeof __PULSAR_DEBUG__ !== 'undefined' && __PULSAR_DEBUG__) window.pulsarDebug = { player, audio, api };
 const Media = registerPlugin('PulsarMedia');
+// Заставка с логотипом держится, пока интерфейс не отрисован: настройки пришли (конец загрузки) и прошёл кадр
+let splashSent = false;
+if (native) bus.on('settings-applied', splashDone);
+function splashDone() {
+  if (splashSent) return;
+  splashSent = true;
+  // два кадра и запас: WebView показывает отрисованное не сразу
+  requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => Media.ready().catch(() => {}), 150)));
+}
 
 // ---------------------------------------------------------------- уведомление и экран блокировки
 let cur = null;

@@ -7,5 +7,6 @@
       "style": "DARK",
       "initialViewportFitValueHint": "cover"
     }
-  }
+  },
+  "backgroundColor": "#0B0B0E"
 }

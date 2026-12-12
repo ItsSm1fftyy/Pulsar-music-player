@@ -81,6 +81,13 @@ public class PulsarMediaPlugin extends Plugin {
     Bitmap art() { return art; }
     boolean playing() { return playing; }
 
+    // страница отрисовала интерфейс: можно убирать заставку
+    @PluginMethod
+    public void ready(PluginCall call) {
+        MainActivity.uiReady = true;
+        call.resolve();
+    }
+
     @PluginMethod
     public void update(PluginCall call) {
         title = call.getString("title", title);

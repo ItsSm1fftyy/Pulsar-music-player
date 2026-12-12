@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Логотип Pulsar (web/icon.svg): расходящиеся кольца с точкой, градиент розовый → фиолетовый -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M25.91,54 a28.09,28.09 0 1,0 56.18,0 a28.09,28.09 0 1,0 -56.18,0" android:strokeWidth="3.83" android:strokeAlpha="0.45">
+            <aapt:attr name="android:strokeColor">
+                <gradient android:type="linear" android:startX="24" android:startY="24" android:endX="84" android:endY="84">
+                    <item android:offset="0" android:color="#FFFF5C8A"/>
+                    <item android:offset="1" android:color="#FF7C5CFF"/>
+                </gradient>
+            </aapt:attr>
+    </path>
+    <path android:pathData="M36.13,54 a17.87,17.87 0 1,0 35.74,0 a17.87,17.87 0 1,0 -35.74,0" android:strokeWidth="3.83" android:strokeAlpha="0.75">
+            <aapt:attr name="android:strokeColor">
+                <gradient android:type="linear" android:startX="24" android:startY="24" android:endX="84" android:endY="84">
+                    <item android:offset="0" android:color="#FFFF5C8A"/>
+                    <item android:offset="1" android:color="#FF7C5CFF"/>
+                </gradient>
+            </aapt:attr>
+    </path>
+    <path android:pathData="M46.34,54 a7.66,7.66 0 1,0 15.32,0 a7.66,7.66 0 1,0 -15.32,0">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="24" android:startY="24" android:endX="84" android:endY="84">
+                    <item android:offset="0" android:color="#FFFF5C8A"/>
+                    <item android:offset="1" android:color="#FF7C5CFF"/>
+                </gradient>
+            </aapt:attr>
+    </path>
+</vector>

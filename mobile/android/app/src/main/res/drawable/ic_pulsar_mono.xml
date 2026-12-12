@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Логотип Pulsar (web/icon.svg): расходящиеся кольца с точкой, одноцветный -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M25.91,54 a28.09,28.09 0 1,0 56.18,0 a28.09,28.09 0 1,0 -56.18,0" android:strokeWidth="3.83" android:strokeColor="#FFFFFFFF" android:strokeAlpha="0.55"/>
+    <path android:pathData="M36.13,54 a17.87,17.87 0 1,0 35.74,0 a17.87,17.87 0 1,0 -35.74,0" android:strokeWidth="3.83" android:strokeColor="#FFFFFFFF" android:strokeAlpha="0.8"/>
+    <path android:pathData="M46.34,54 a7.66,7.66 0 1,0 15.32,0 a7.66,7.66 0 1,0 -15.32,0" android:fillColor="#FFFFFFFF"/>
+</vector>
