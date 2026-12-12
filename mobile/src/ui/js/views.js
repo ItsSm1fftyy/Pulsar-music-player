@@ -219,7 +219,9 @@ export function showList(route) {
 export function refreshCurrentRow() { V.vlist && V.vlist.reset(); }
 
 // ============================================================ главная
-const cardCover = (t, cls) => htmlEl(coverHTML(t, cls !== 'big', cls));
+// на телефоне карточка шириной в полэкрана, ей нужна крупная копия
+const phone = matchMedia('(max-width: 760px)');
+const cardCover = (t, cls) => htmlEl(coverHTML(t, cls !== 'big' && !phone.matches, cls));
 function artistsOf(tracks) {
   const map = new Map();
   for (const t of tracks) {

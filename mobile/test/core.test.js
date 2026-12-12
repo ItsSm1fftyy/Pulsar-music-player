@@ -116,7 +116,7 @@ test('логика плеера на заглушках', async () => {
     check('трек в библиотеке', tr.length === 1, jobs);
     if (tr.length) {
       const t = tr[0];
-      check('обложка оптимизирована (cover=2)', t.cover === 2);
+      check('обложка оптимизирована (cover=3)', t.cover === 3);
       check('текст синхронизированный', t.lyrics === 'synced', t);
       check('длительность ≈ 6с', Math.abs(t.duration - 6) < 0.5, t.duration);
       const file = app.db.tracks.get(t.id).file;
@@ -126,7 +126,7 @@ test('логика плеера на заглушках', async () => {
       check('ID3 записан в файл', tg.title === 'Neon Rain' && tg.artist === 'Aria Vale' && tg.album === 'Night Tapes', { ...tg, cover: !!tg.cover });
       check('обложка внутри mp3', !!tg.cover);
       check('адрес аудио указывает на файл', audioUrl(t.id) === `media://${MUSIC}/${file}`, audioUrl(t.id));
-      check('адрес маленькой обложки', coverUrl(t, true) === `media://covers/${t.id}_s.jpg?v=2`, coverUrl(t, true));
+      check('адрес маленькой обложки', coverUrl(t, true) === `media://covers/${t.id}_s.jpg?v=3`, coverUrl(t, true));
       const small = await fs.readFile(path.join(tmp, 'data', 'covers', `${t.id}_s.jpg`));
       const big = await fs.readFile(path.join(tmp, 'data', 'covers', `${t.id}.jpg`));
       check('маленькая обложка меньше крупной', small[0] === 0xff && small[1] === 0xd8 && small.length < big.length);
@@ -145,7 +145,7 @@ test('логика плеера на заглушках', async () => {
     check('HLS скачан', t2.length === 1, jobs);
     if (t2.length) {
       check('plain-текст найден', t2[0].lyrics === 'plain', t2[0]);
-      check('обложки нет → cover=2 из аватара', [0, 2].includes(t2[0].cover));
+      check('обложки нет → cover=3 из аватара', [0, 3].includes(t2[0].cover));
       check('длительность HLS ≈ 6с', Math.abs(t2[0].duration - 6) < 0.6, t2[0].duration);
       const f = await fs.readFile(path.join(tmp, 'data', MUSIC, app.db.tracks.get(t2[0].id).file));
       check('HLS: оба сегмента склеены', f.length >= ms.FIX.seg0.length + ms.FIX.seg1.length, f.length);
@@ -237,7 +237,8 @@ test('логика плеера на заглушках', async () => {
     check('оригинальная обложка сохранена', (await fs.readFile(path.join(tmp, 'data', 'covers', `${localId}.jpg`))).length > 1000);
     await call('PUT', `/api/cover/${localId}?s=1`, new Blob([concat(new Uint8Array([0xff, 0xd8, 0xff]), new Uint8Array(200).fill(48))]));
     await call('PUT', `/api/cover/${localId}?final=1`, new Blob([concat(new Uint8Array([0xff, 0xd8, 0xff]), new Uint8Array(300).fill(49))]));
-    check('ужатие обложек принято → cover=2', (await state()).tracks.find((t) => t.id === localId).cover === 2);
+    check('ужатие обложек принято → cover=3', (await state()).tracks.find((t) => t.id === localId).cover === 3);
+    check('старые обложки: маленькая копия большего размера', (() => { const [b, m] = sc.coverVariants('https://i1.sndcdn.com/artworks-a-large.jpg'); return b.endsWith('-t500x500.jpg') && m.endsWith('-t300x300.jpg'); })());
     try { await upload(new File([new Uint8Array([1, 2, 3])], 'virus.exe')); check('не-аудио отклонено', false); } catch (e) { check('не-аудио отклонено', e.code === 415, e.message); }
     d = await upload(new File([mp3], 'Some Band - Local Song.mp3'));
     check('файл с тем же именем не затирает прежний', d.track.id !== localId && app.db.tracks.get(d.track.id).file.includes('(2)'), app.db.tracks.get(d.track.id));

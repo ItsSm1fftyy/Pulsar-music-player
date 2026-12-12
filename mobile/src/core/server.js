@@ -141,13 +141,14 @@ route('POST', '/api/open-folder', () => { throw new ApiError('На телефо�
 
 // ================================================================ файлы
 route('PUT', '/api/cover/(\\d+)', async ({ args: [tid], q, body }) => {
-  // интерфейс присылает ужатые обложки: сначала маленькую (?s=1), затем крупную с ?final=1
+  // интерфейс присылает ужатые обложки: сначала маленькую (?s=1), затем крупную с ?final=1.
+  // Для старых обложек (cover = 2) переделывается только маленькая копия: ?s=1&final=1.
   trackOr404(tid);
   const data = await toBytes(body);
   if (data.length > 8000000) throw new ApiError('Слишком большой запрос', 413);
   if (data.length < 100) throw new ApiError('Пустая обложка');
   await P.fs.write(`${COVERS}/${q.s === '1' ? `${tid}_s` : tid}.jpg`, data);
-  if (q.final === '1') app.db.updateTrack(Number(tid), { cover: 2 });
+  if (q.final === '1') app.db.updateTrack(Number(tid), { cover: 3 });
   return { ok: true };
 });
 

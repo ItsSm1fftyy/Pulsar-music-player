@@ -7,6 +7,12 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
+// Ключ подписи для релизной сборки. Путь и пароли лежат в android/keystore.properties: файл не попадает в git,
+// его создают по образцу keystore.properties.example. Без него релизная сборка не собирается (debug — как обычно).
+def keystoreProps = new Properties()
+def keystoreFile = rootProject.file('keystore.properties')
+if (keystoreFile.exists()) keystoreFile.withInputStream { keystoreProps.load(it) }
+
 android {
     namespace = "app.pulsar.player"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -22,10 +28,23 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        if (keystoreProps['storeFile']) {
+            release {
+                storeFile file(keystoreProps['storeFile'])
+                storePassword keystoreProps['storePassword']
+                keyAlias keystoreProps['keyAlias']
+                keyPassword keystoreProps['keyPassword'] ?: keystoreProps['storePassword']
+            }
+        }
+    }
     buildTypes {
         release {
-            minifyEnabled true
+            // Сжатие кода выключено: Java-кода в приложении мало, а R8 может выкинуть классы плагинов,
+            // к которым Capacitor обращается по имени
+            minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (keystoreProps['storeFile']) signingConfig signingConfigs.release
         }
     }
 }

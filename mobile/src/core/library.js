@@ -80,7 +80,7 @@ export class Library {
   async writeCover(tid, main, small) {
     await P.fs.write(`${COVERS}/${tid}.jpg`, main);
     if (small) await P.fs.write(`${COVERS}/${tid}_s.jpg`, small);
-    this.db.updateTrack(tid, { cover: small ? 2 : 1 });
+    this.db.updateTrack(tid, { cover: small ? 3 : 1 });
   }
 
   // ---------------------------------------------------------- тексты

@@ -5,7 +5,7 @@ import { P } from './platform.js';
 import { DB_FILE } from './config.js';
 
 const DEFAULTS = {
-  title: '', artist: '', album: '', duration: 0, file: '', cover: 0, // 0 нет, 1 оригинал (нужно ужать), 2 готово
+  title: '', artist: '', album: '', duration: 0, file: '', cover: 0, // 0 нет, 1 оригинал (нужно ужать), 2 готово (маленькая копия 96–100 px), 3 готово (маленькая копия 300 px)
   source: 'local', sc_id: null, sc_url: null, added: 0, plays: 0, fav: 0,
   lyrics: '',      // '' не искали, synced, plain, none
   lyr_off: 0,

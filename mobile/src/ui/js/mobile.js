@@ -15,13 +15,14 @@ import * as viz from './viz.js';
 import * as fxpanel from './fxpanel.js';
 import * as theme from './theme.js';
 import { toggleJobs } from './jobs.js';
+import * as api from './api.js';
 
 const native = Capacitor.isNativePlatform();
 const phone = matchMedia('(max-width: 760px)');
 const body = document.body;
 
 /* global __PULSAR_DEBUG__ */
-if (typeof __PULSAR_DEBUG__ !== 'undefined' && __PULSAR_DEBUG__) window.pulsarDebug = { player, audio };
+if (typeof __PULSAR_DEBUG__ !== 'undefined' && __PULSAR_DEBUG__) window.pulsarDebug = { player, audio, api };
 const Media = registerPlugin('PulsarMedia');
 
 // ---------------------------------------------------------------- уведомление и экран блокировки

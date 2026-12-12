@@ -250,10 +250,11 @@ export async function fresh(scId) { return normTrack(await api(`/tracks/${scId}`
 
 // ---------------------------------------------------------------- скачивание
 // (крупная, маленькая) — у SoundCloud размер задаётся суффиксом в имени
+// Крупная 500×500 и маленькая 300×300: на экране телефона точки в 2–3 раза плотнее, и прежняя 100×100 расплывалась
+const SIZE_RE = /-(large|t\d+x\d+)\.(jpg|jpeg|png)/i;
 export function coverVariants(coverUrl) {
   if (!coverUrl) return [null, null];
-  if (coverUrl.includes('-large.')) return [coverUrl.replace('-large.', '-t500x500.'), coverUrl];
-  if (coverUrl.includes('-t500x500.')) return [coverUrl, coverUrl.replace('-t500x500.', '-large.')];
+  if (SIZE_RE.test(coverUrl)) return [coverUrl.replace(SIZE_RE, '-t500x500.$2'), coverUrl.replace(SIZE_RE, '-t300x300.$2')];
   return [coverUrl, coverUrl];
 }
 

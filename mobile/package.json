@@ -8,6 +8,7 @@
     "build": "node build.mjs",
     "sync": "node build.mjs && npx cap sync android",
     "apk": "node build.mjs && npx cap sync android && node tools/gradle.mjs assembleDebug",
+    "apk:release": "node tools/check-keystore.mjs && node build.mjs --release && npx cap sync android && node tools/gradle.mjs assembleRelease && node tools/check-keystore.mjs --done",
     "test": "node --test test/"
   },
   "dependencies": {
