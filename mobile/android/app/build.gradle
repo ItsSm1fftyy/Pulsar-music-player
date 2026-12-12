@@ -11,7 +11,7 @@ def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 // его создают по образцу keystore.properties.example. Без него релизная сборка не собирается (debug — как обычно).
 def keystoreProps = new Properties()
 def keystoreFile = rootProject.file('keystore.properties')
-if (keystoreFile.exists()) keystoreFile.withInputStream { keystoreProps.load(it) }
+if (keystoreFile.exists()) keystoreFile.withReader('UTF-8') { keystoreProps.load(it) }   // Блокнот сохраняет в UTF-8
 
 android {
     namespace = "app.pulsar.player"
