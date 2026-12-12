@@ -1,5 +1,6 @@
 // Меню, диалоги.
 import { h, icon, $ } from './util.js';
+import { t as T } from './i18n.js';
 
 // ---- контекстное меню
 let openMenu = null;
@@ -59,16 +60,16 @@ export function modal({ title, body, actions = [], wide = false, onClose }) {
   return { close, el: m, btns };
 }
 
-export function confirmBox(title, text, okLabel = 'Да', danger = false) {
+export function confirmBox(title, text, okLabel = T('Да'), danger = false) {
   return new Promise((resolve) => {
     let done = false;
     const fin = (v) => { if (!done) { done = true; resolve(v); } };
     modal({ title, body: h('p', {}, text), onClose: () => fin(false), actions: [
-      { label: 'Отмена' }, { label: okLabel, primary: !danger, danger, run: () => fin(true) }] });
+      { label: T('Отмена') }, { label: okLabel, primary: !danger, danger, run: () => fin(true) }] });
   });
 }
 
-export function promptBox(title, label, value = '', okLabel = 'Сохранить') {
+export function promptBox(title, label, value = '', okLabel = T('Сохранить')) {
   return new Promise((resolve) => {
     let done = false;
     const fin = (v) => { if (!done) { done = true; resolve(v); } };
@@ -76,7 +77,7 @@ export function promptBox(title, label, value = '', okLabel = 'Сохранит�
     const submit = () => { const v = inp.value.trim(); if (!v) return false; fin(v); };
     inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); if (submit() !== false) { $('#modal-root .btn.primary').click(); } } });
     modal({ title, body: h('label', { class: 'field' }, label, inp), onClose: () => fin(null), actions: [
-      { label: 'Отмена' }, { label: okLabel, primary: true, run: submit }] });
+      { label: T('Отмена') }, { label: okLabel, primary: true, run: submit }] });
     inp.select();
   });
 }

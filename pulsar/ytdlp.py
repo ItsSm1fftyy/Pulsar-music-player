@@ -12,6 +12,7 @@ import subprocess
 import sys
 import time
 
+from . import i18n
 from .sc import Cancelled, SCError
 
 HINT = "Установите запасной загрузчик: pip install -U yt-dlp"
@@ -88,7 +89,7 @@ def _entry(e):
         thumb = (e["thumbnails"][-1] or {}).get("url", "")
     return {
         "sc_id": str(e["id"]) if e.get("id") else "",
-        "title": e.get("title") or "Без названия",
+        "title": e.get("title") or i18n.tr("Без названия"),
         "artist": e.get("uploader") or "",
         "uploader": e.get("uploader") or "",
         "album": "",
@@ -112,7 +113,7 @@ def expand(url):
     rows = list(_lines(out))
     if not rows:
         raise SCError("yt-dlp ничего не нашёл по ссылке")
-    title = rows[0].get("playlist_title") or rows[0].get("title") or "Плейлист SoundCloud"
+    title = rows[0].get("playlist_title") or rows[0].get("title") or i18n.tr("Плейлист SoundCloud")
     kind = "playlist" if len(rows) > 1 or rows[0].get("playlist_title") else "track"
     return {"kind": kind, "title": title, "cover": "", "tracks": [_entry(e) for e in rows]}
 

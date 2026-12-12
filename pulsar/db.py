@@ -35,6 +35,12 @@ CREATE TABLE IF NOT EXISTS playlists(
   sc_url TEXT,
   created INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS heard(            -- «Моя волна»: что уже слушали или отклонили (verdict -1)
+  sc_id TEXT PRIMARY KEY,
+  artist TEXT NOT NULL DEFAULT '',
+  verdict INTEGER NOT NULL DEFAULT 0,
+  ts INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS playlist_tracks(
   playlist_id INTEGER NOT NULL,
   track_id INTEGER NOT NULL,
@@ -45,7 +51,7 @@ CREATE TABLE IF NOT EXISTS playlist_tracks(
 
 TRACK_COLS = ("title", "artist", "album", "duration", "file", "cover", "source",
               "sc_id", "sc_url", "added", "plays", "fav", "lyrics", "lyr_off", "lyr_scale", "lyr_match", "lyr_dur", "fx", "vol")
-PUBLIC = "id,title,artist,album,duration,cover,source,sc_url,added,plays,fav,lyrics,lyr_off,lyr_scale,lyr_match,lyr_dur,fx,vol"
+PUBLIC = "id,title,artist,album,duration,cover,source,sc_id,sc_url,added,plays,fav,lyrics,lyr_off,lyr_scale,lyr_match,lyr_dur,fx,vol"
 # столбцы, которых нет в базе, созданной старой версией
 MIGRATE = {
     "lyr_scale": "REAL NOT NULL DEFAULT 1", "lyr_match": "TEXT NOT NULL DEFAULT ''",
@@ -86,8 +92,10 @@ def normalize_space(s):
         except (TypeError, ValueError):
             return default
     out = {"width": num("width", 0, 1, 0), "echo": num("echo", 0, 1, 0), "echoTime": num("echoTime", 0.05, 1.0, 0.32),
-           "orbit": num("orbit", 0, 1, 0), "orbitSec": num("orbitSec", 2, 30, 8)}
-    return out if (out["width"] > 0.005 or out["echo"] > 0.005 or out["orbit"] > 0.005) else None
+           "orbit": num("orbit", 0, 1, 0), "orbitSec": num("orbitSec", 2, 30, 8),
+           # положение источника звука вокруг головы: x — лево/право, z — спереди (минус) или сзади (плюс)
+           "place": bool(s.get("place", False)), "x": num("x", -1, 1, 0), "z": num("z", -1, 1, -0.7)}
+    return out if (out["width"] > 0.005 or out["echo"] > 0.005 or out["orbit"] > 0.005 or out["place"]) else None
 
 
 def _normalize_eq(e):

@@ -6,7 +6,7 @@ import threading
 import time
 import urllib.error
 
-from . import config, lyrics, sc, tags, ytdlp
+from . import discover, config, i18n, lyrics, sc, tags, ytdlp
 
 
 def sanitize(name, limit=110):
@@ -245,7 +245,7 @@ class Library:
                     raise ValueError("Плейлист не найден")
                 pid = playlist_id
             else:
-                pid = self.db.add_playlist((name or res["title"]).strip() or "Плейлист SoundCloud", url)
+                pid = self.db.add_playlist((name or res["title"]).strip() or i18n.tr("Плейлист SoundCloud"), url)
             job.meta["playlist"] = pid
             for i, n in enumerate(tracks):
                 if job.cancelled():
@@ -263,6 +263,7 @@ class Library:
             if playlist_id is not None:
                 self.db.playlist_add(playlist_id, dupe["id"], pos)
             job.stage = "Уже в библиотеке"
+            job.meta["dupe"] = True
             return dupe["id"]
 
         info = dict(info)
@@ -304,7 +305,13 @@ class Library:
         try:
             if not info.get("transcodings") and not info.get("sc_id"):
                 raise sc.SCError("нет данных о потоке")
-            sc.download(info, part, id3, prog, job.cancelled)
+            with open(part, "wb") as out:  # трек уже слушали без скачивания: файл есть в кэше
+                out.write(id3)
+                cached = discover.take_preview(info.get("sc_id"), out)
+            if cached:
+                job.stage = "Из прослушанного"
+            else:
+                sc.download(info, part, id3, prog, job.cancelled)
         except sc.Cancelled:
             self._rm(part)
             raise
