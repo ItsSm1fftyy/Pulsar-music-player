@@ -5,6 +5,7 @@
 // Файл пишется по ходу загрузки: header() → segment(…) для каждого фрагмента → finish(meta).
 import { ascii, concat, u32be, u64be, utf8 } from './bytes.js';
 import { isPng } from './tags.js';
+import { T } from '../i18n/index.js';
 
 export class Mp4Error extends Error {}
 
@@ -16,7 +17,7 @@ function* boxes(b, start, end) {
     let size = u32be(b, pos), hdr = 8;
     if (size === 1) { size = u64be(b, pos + 8); hdr = 16; }
     else if (size === 0) size = end - pos;
-    if (size < hdr || pos + size > end) throw new Mp4Error('испорченный блок ' + type4(b, pos + 4));
+    if (size < hdr || pos + size > end) throw new Mp4Error(T('испорченный блок ') + type4(b, pos + 4));
     yield { type: type4(b, pos + 4), start: pos, body: pos + hdr, end: pos + size };
     pos += size;
   }
@@ -33,20 +34,20 @@ const i32 = (b, p) => u32be(b, p) | 0;
 function parseInit(b) {
   const root = { body: 0, end: b.length };
   const moov = kid(b, root, 'moov');
-  if (!moov) throw new Mp4Error('нет заголовка moov');
+  if (!moov) throw new Mp4Error(T('нет заголовка moov'));
   let trak = null;
   for (const t of kids(b, moov, 'trak')) {
     const hdlr = path(b, t, 'mdia', 'hdlr');
     if (hdlr && type4(b, hdlr.body + 8) === 'soun') { trak = t; break; }
   }
-  if (!trak) throw new Mp4Error('нет звуковой дорожки');
+  if (!trak) throw new Mp4Error(T('нет звуковой дорожки'));
   const tkhd = kid(b, trak, 'tkhd'), mdhd = path(b, trak, 'mdia', 'mdhd'), stsd = path(b, trak, 'mdia', 'minf', 'stbl', 'stsd');
-  if (!tkhd || !mdhd || !stsd) throw new Mp4Error('неполный заголовок дорожки');
+  if (!tkhd || !mdhd || !stsd) throw new Mp4Error(T('неполный заголовок дорожки'));
   const trackId = u32be(b, tkhd.body + (b[tkhd.body] === 1 ? 20 : 12));
   const v1 = b[mdhd.body] === 1;
   const timescale = u32be(b, mdhd.body + (v1 ? 20 : 12));
   const lang = (b[mdhd.body + (v1 ? 32 : 20)] << 8) | b[mdhd.body + (v1 ? 33 : 21)];
-  if (!timescale) throw new Mp4Error('нет частоты дорожки');
+  if (!timescale) throw new Mp4Error(T('нет частоты дорожки'));
   // задержка кодера (priming) из списка правок, если есть
   let mediaTime = 0;
   const elst = path(b, trak, 'edts', 'elst');
@@ -92,9 +93,9 @@ function parseSegment(b, t) {
           if (rf & 0x800) q += 4;
           total += sizes[i];
         }
-        if (q > trun.end) throw new Mp4Error('испорченная таблица сэмплов');
-        if (start < 0 || start + total > b.length) throw new Mp4Error('звук за пределами фрагмента');
-        if (n && !durs.every((d) => d > 0)) throw new Mp4Error('неизвестная длительность сэмплов');
+        if (q > trun.end) throw new Mp4Error(T('испорченная таблица сэмплов'));
+        if (start < 0 || start + total > b.length) throw new Mp4Error(T('звук за пределами фрагмента'));
+        if (n && !durs.every((d) => d > 0)) throw new Mp4Error(T('неизвестная длительность сэмплов'));
         runs.push({ data: b.subarray(start, start + total), sizes, durs });
         next = start + total;
       }
@@ -164,7 +165,7 @@ export class M4aWriter {
 
   // Заголовок moov с таблицами сэмплов и тегами: последний блок файла
   finish(meta = {}) {
-    if (!this.sizes.length) throw new Mp4Error('в потоке нет звука');
+    if (!this.sizes.length) throw new Mp4Error(T('в потоке нет звука'));
     const t = this.t, ts = t.timescale;
     const total = this.durs.reduce((a, d) => a + d, 0);
     const shown = Math.max(0, total - t.mediaTime);

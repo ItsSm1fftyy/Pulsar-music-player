@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="channel_name">Reproducción</string>
+    <string name="channel_desc">Pista actual y controles</string>
+    <string name="act_prev">Anterior</string>
+    <string name="act_pause">Pausa</string>
+    <string name="act_play">Reproducir</string>
+    <string name="act_next">Siguiente</string>
+</resources>

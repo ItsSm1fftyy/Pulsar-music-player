@@ -8,6 +8,7 @@ import { config, CID_FILE } from './config.js';
 import { Cancelled } from './jobs.js';
 import { buildId3 } from './tags.js';
 import { M4aWriter, Mp4Error } from './fmp4.js';
+import { T } from '../i18n/index.js';
 
 export class SCError extends Error {
   constructor(msg) { super(msg); this.expected = true; }
@@ -42,7 +43,7 @@ async function retry(fn, tries = 4) {
     }
     if (i < tries - 1) await sleep(last instanceof NetError ? 1000 * 2 ** i : 600 * (i + 1));   // сеть: 1, 2, 4 с
   }
-  const msg = `Нет связи с SoundCloud: ${last && last.message}`;
+  const msg = T('Нет связи с SoundCloud: {0}', last && last.message);
   throw last instanceof NetError ? netError(msg) : new SCError(msg);
 }
 
@@ -62,7 +63,7 @@ async function discoverClientId() {
     const m = js.match(/client_id\s*:\s*"([0-9a-zA-Z]{32})"/);
     if (m) return m[1];
   }
-  throw new SCError('Не удалось получить доступ к SoundCloud (client_id). Возможно, SoundCloud изменил сайт: нужно обновить Pulsar.');
+  throw new SCError(T('Не удалось получить доступ к SoundCloud (client_id). Возможно, SoundCloud изменил сайт: нужно обновить Pulsar.'));
 }
 
 export async function clientId(force = false) {
@@ -96,17 +97,17 @@ export async function api(path, params = {}) {
     url += (url.includes('?') ? '&' : '?') + q.toString();
     try {
       const text = await retry(async () => (await open(url, { Accept: 'application/json', Referer: config.SC_SITE + '/' }, 'text')).data);
-      try { return JSON.parse(text); } catch (e) { throw new SCError('SoundCloud вернул неожиданный ответ'); }
+      try { return JSON.parse(text); } catch (e) { throw new SCError(T('SoundCloud вернул неожиданный ответ')); }
     } catch (e) {
       if (e instanceof HttpError) {
         if ([401, 403].includes(e.status) && attempt === 0) continue;
-        if (e.status === 404) throw new SCError('Не найдено на SoundCloud (404)');
-        throw new SCError(`SoundCloud вернул ошибку ${e.status}`);
+        if (e.status === 404) throw new SCError(T('Не найдено на SoundCloud (404)'));
+        throw new SCError(T('SoundCloud вернул ошибку {0}', e.status));
       }
       throw e;
     }
   }
-  throw new SCError('SoundCloud недоступен');
+  throw new SCError(T('SoundCloud недоступен'));
 }
 
 // ---------------------------------------------------------------- модель трека
@@ -125,7 +126,7 @@ function splitTitle(title, uploader, metaArtist = '') {
 export function normTrack(t) {
   const user = t.user || {}, pm = t.publisher_metadata || {};
   const uploader = user.username || '';
-  const rawTitle = (t.title || '').trim() || 'Без названия';
+  const rawTitle = (t.title || '').trim() || T('Без названия');
   const [artist, title] = splitTitle(rawTitle, uploader, pm.artist || '');
   const tcs = ((t.media || {}).transcodings || []).map((tc) => {
     const fmt = tc.format || {};
@@ -215,9 +216,9 @@ export async function expand(url) {
   const hit = cache.get(url);
   if (hit && Date.now() - hit[0] < 600000) return hit[1];
   let pu;
-  try { pu = new URL(url); } catch (e) { throw new SCError('Это не ссылка на SoundCloud'); }
+  try { pu = new URL(url); } catch (e) { throw new SCError(T('Это не ссылка на SoundCloud')); }
   const siteHost = new URL(config.SC_SITE).host;
-  if (!(pu.host.endsWith('soundcloud.com') || pu.host === siteHost)) throw new SCError('Это не ссылка на SoundCloud');
+  if (!(pu.host.endsWith('soundcloud.com') || pu.host === siteHost)) throw new SCError(T('Это не ссылка на SoundCloud'));
   const parts = pu.pathname.split('/').filter(Boolean);
   let sub = null, target = url;
   if (parts.length === 2 && USER_SUB[parts[1]]) {
@@ -232,13 +233,13 @@ export async function expand(url) {
     res = { kind: 'track', title: obj.title || '', cover: obj.artwork_url || '' };
   } else if (kind === 'playlist' || kind === 'system-playlist') {
     tracks = await hydrate(obj.tracks || []);
-    res = { kind: 'playlist', title: obj.title || 'Плейлист', cover: obj.artwork_url || (tracks.length ? tracks[0].artwork_url : '') || '' };
+    res = { kind: 'playlist', title: obj.title || T('Плейлист'), cover: obj.artwork_url || (tracks.length ? tracks[0].artwork_url : '') || '' };
   } else if (kind === 'user') {
     const ep = USER_SUB[sub || 'tracks'];
     tracks = await hydrate(await paged(`/users/${obj.id}/${ep}`));
-    const label = { tracks: 'треки', likes: 'понравившиеся', toptracks: 'популярное', reposts: 'репосты' }[ep];
+    const label = { tracks: T('треки'), likes: T('понравившиеся'), toptracks: T('популярное'), reposts: T('репосты') }[ep];
     res = { kind: 'user', title: `${obj.username || 'SoundCloud'}: ${label}`, cover: obj.avatar_url || '' };
-  } else throw new SCError('Эта ссылка не похожа на трек или плейлист SoundCloud');
+  } else throw new SCError(T('Эта ссылка не похожа на трек или плейлист SoundCloud'));
   res.tracks = tracks.filter(isTrack).map(normTrack);
   cache.set(url, [Date.now(), res]);
   while (cache.size > 3) cache.delete(cache.keys().next().value);
@@ -260,7 +261,7 @@ export function coverVariants(coverUrl) {
 
 async function streamUrl(tc, auth) {
   const d = await api(tc.url, { track_authorization: auth || null });
-  if (!d.url) throw new SCError('Пустая ссылка на поток');
+  if (!d.url) throw new SCError(T('Пустая ссылка на поток'));
   return d.url;
 }
 
@@ -282,7 +283,7 @@ export function plan(tcs) {
 // mp3: прямой поток или HLS-сегменты, которые склеиваются байтами. AAC: фрагменты fMP4 → обычный .m4a.
 export async function download(info, rel, meta = {}, progress = null, cancelled = null) {
   const steps = plan(info.transcodings || []);
-  if (!steps.length) throw new SCError('У трека нет доступного потока (возможно, он только по подписке)');
+  if (!steps.length) throw new SCError(T('У трека нет доступного потока (возможно, он только по подписке)'));
   let last = null;
   for (const tc of steps) {
     try {
@@ -297,13 +298,13 @@ export async function download(info, rel, meta = {}, progress = null, cancelled 
       return '.mp3';
     } catch (e) {
       if (e instanceof Cancelled) throw e;
-      if (e instanceof Mp4Error) { last = new SCError('поток AAC не разобрать: ' + e.message); continue; }
+      if (e instanceof Mp4Error) { last = new SCError(T('поток AAC не разобрать: ') + e.message); continue; }
       if (e instanceof SCError || e instanceof HttpError || e instanceof NetError) { last = e; continue; }
       throw e;
     }
   }
-  if (last && (last.net || last instanceof NetError)) throw netError(last.net ? last.message : `Нет связи с SoundCloud: ${last.message}`);
-  throw new SCError(`Не удалось скачать поток: ${last && last.message}`);
+  if (last && (last.net || last instanceof NetError)) throw netError(last.net ? last.message : T('Нет связи с SoundCloud: {0}', last.message));
+  throw new SCError(T('Не удалось скачать поток: {0}', last && last.message));
 }
 
 const CHUNK = 1 << 20;
@@ -319,7 +320,7 @@ async function copyProgressive(url, rel, progress, cancelled) {
     if (r.status === 416) break;
     const data = r.data;
     if (r.status !== 206) {   // весь файл сразу
-      if (got > 0) throw new SCError('Сервер перестал отдавать файл по частям');
+      if (got > 0) throw new SCError(T('Сервер перестал отдавать файл по частям'));
       await P.fs.append(rel, data);
       got = data.length;
       break;
@@ -331,14 +332,14 @@ async function copyProgressive(url, rel, progress, cancelled) {
     if (progress && total) progress(Math.min(0.99, got / total));
     if (!data.length || !total || got >= total) break;
   }
-  if (got < 1024) throw new SCError('Слишком короткий файл');
+  if (got < 1024) throw new SCError(T('Слишком короткий файл'));
 }
 
 async function copyHls(url, rel, progress, cancelled) {
   const pl = await fetchText(url);
-  if (pl.includes('#EXT-X-KEY') && !pl.includes('METHOD=NONE')) throw new SCError('Поток зашифрован');
+  if (pl.includes('#EXT-X-KEY') && !pl.includes('METHOD=NONE')) throw new SCError(T('Поток зашифрован'));
   const segs = pl.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#')).map((l) => new URL(l, url).href);
-  if (!segs.length) throw new SCError('Пустой плейлист HLS');
+  if (!segs.length) throw new SCError(T('Пустой плейлист HLS'));
   for (let i = 0; i < segs.length; i++) {
     if (cancelled && cancelled()) throw new Cancelled();
     await P.fs.append(rel, await fetchBytes(segs[i]));
@@ -349,11 +350,11 @@ async function copyHls(url, rel, progress, cancelled) {
 // AAC во фрагментах fMP4: заголовок #EXT-X-MAP и куски .m4s. Собираем обычный .m4a (см. fmp4.js).
 async function copyHlsMp4(url, rel, meta, progress, cancelled) {
   const pl = await fetchText(url);
-  if (pl.includes('#EXT-X-KEY') && !pl.includes('METHOD=NONE')) throw new SCError('Поток зашифрован');
+  if (pl.includes('#EXT-X-KEY') && !pl.includes('METHOD=NONE')) throw new SCError(T('Поток зашифрован'));
   const map = /#EXT-X-MAP:[^\n]*URI="([^"]+)"/.exec(pl);
-  if (!map) throw new SCError('В потоке AAC нет заголовка');
+  if (!map) throw new SCError(T('В потоке AAC нет заголовка'));
   const segs = pl.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#')).map((l) => new URL(l, url).href);
-  if (!segs.length) throw new SCError('Пустой плейлист HLS');
+  if (!segs.length) throw new SCError(T('Пустой плейлист HLS'));
   const w = new M4aWriter(await fetchBytes(new URL(map[1], url).href));
   await P.fs.write(rel, w.header());
   for (let i = 0; i < segs.length; i++) {

@@ -4,6 +4,7 @@ import { S, updateTrack, refresh } from './store.js';
 import { audio, track, seek } from './player.js';
 import { bus, h, clamp, debounce, icon } from './util.js';
 import { current } from './theme.js';
+import { T } from '../../i18n/index.js';
 
 export const LY = { id: null, kind: 'none', lines: [], raw: [], idx: -2, lrcOff: 0, loading: false, searching: false, match: '', recDur: 0, cur: null };
 const cache = new Map();
@@ -177,16 +178,16 @@ function render(animate = true) {
   const t = track();
   if (!t) return;
   if (LY.loading || LY.searching) {
-    b.append(h('div', { class: 'ly-off', style: { height: view().clientHeight + 'px' } }, h('h3', {}, LY.searching ? 'Ищу текст…' : 'Загружаю…'), h('p', {}, 'Ищу в базе LRCLIB по названию и исполнителю.')));
+    b.append(h('div', { class: 'ly-off', style: { height: view().clientHeight + 'px' } }, h('h3', {}, LY.searching ? T('Ищу текст…') : T('Загружаю…')), h('p', {}, T('Ищу в базе LRCLIB по названию и исполнителю.'))));
     return;
   }
   if (!LY.lines.length) {
     b.append(h('div', { class: 'ly-off', style: { height: view().clientHeight + 'px' } },
-      h('h3', {}, 'Текста пока нет'),
-      h('p', {}, 'В базе не нашлось текста для этого трека. Можно поискать ещё раз, загрузить по ссылке LRCLIB или вставить свой, в том числе в формате LRC с таймкодами.'),
+      h('h3', {}, T('Текста пока нет')),
+      h('p', {}, T('В базе не нашлось текста для этого трека. Можно поискать ещё раз, загрузить по ссылке LRCLIB или вставить свой, в том числе в формате LRC с таймкодами.')),
       h('div', { class: 'row-btns', style: { display: 'flex', gap: '.6rem', flexWrap: 'wrap', justifyContent: 'center' } },
-        h('button', { class: 'btn primary', onclick: findAgain, html: icon('refresh') + 'Найти снова' }),
-        h('button', { class: 'btn', onclick: () => openFn(), html: icon('edit') + 'Вставить текст или ссылку' }))));
+        h('button', { class: 'btn primary', onclick: findAgain, html: icon('refresh') + T('Найти снова') }),
+        h('button', { class: 'btn', onclick: () => openFn(), html: icon('edit') + T('Вставить текст или ссылку') }))));
     return;
   }
   const frag = document.createDocumentFragment();
@@ -197,11 +198,11 @@ function render(animate = true) {
   b.append(frag);
   // плашка живёт вне прокручиваемого текста, иначе она уезжает вверх вместе со строками
   const badge = (text, title) => view().parentElement.append(h('button', { class: 'ly-badge', title, onclick: () => versionsFn() }, text));
-  if (LY.kind === 'plain' && current().lyricsPlain) badge('Тайминги приблизительные', 'Выбрать другой текст или версию');
-  else if (LY.kind === 'plain') badge('Текст без таймингов', 'Выбрать другой текст или версию');
+  if (LY.kind === 'plain' && current().lyricsPlain) badge(T('Тайминги приблизительные'), T('Выбрать другой текст или версию'));
+  else if (LY.kind === 'plain') badge(T('Текст без таймингов'), T('Выбрать другой текст или версию'));
   else if (LY.kind === 'synced' && LY.recDur && Math.abs(scaleNow() - 1) < 0.02) {
     const d = (audio.duration || t.duration || 0) - LY.recDur;
-    if (Math.abs(d) > 3 && isFinite(d)) badge(`Текст рассчитан на трек на ${Math.abs(Math.round(d))} с ${d < 0 ? 'длиннее' : 'короче'}`, 'Возможно, это другая версия трека: открыть настройку текста');
+    if (Math.abs(d) > 3 && isFinite(d)) badge(T('Текст рассчитан на трек на {0} с {1}', Math.abs(Math.round(d)), d < 0 ? T('длиннее') : T('короче')), T('Возможно, это другая версия трека: открыть настройку текста'));
   }
   settle(animate);
 }

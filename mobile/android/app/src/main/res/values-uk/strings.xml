@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="channel_name">Відтворення</string>
+    <string name="channel_desc">Поточний трек і кнопки керування</string>
+    <string name="act_prev">Назад</string>
+    <string name="act_pause">Пауза</string>
+    <string name="act_play">Грати</string>
+    <string name="act_next">Далі</string>
+</resources>

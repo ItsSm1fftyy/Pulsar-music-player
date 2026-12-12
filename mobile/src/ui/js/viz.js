@@ -4,13 +4,14 @@ import { audio } from './player.js';
 import { bus } from './util.js';
 import { current, isLow } from './theme.js';
 import * as fx from './audiofx.js';
+import { T } from '../../i18n/index.js';
 
 let an = null, freq = null, wave = null, last = 0, n = 0, lastMode = '', silentSince = 0;
 let colA = '#ff5c8a', colB = '#7c5cff', spin = 0;
 const bars = () => document.getElementById('bars');
 const ring = () => document.getElementById('ring');
 const scopeCv = () => document.getElementById('scope');
-export const SCOPES = [['beam', 'Луч'], ['phosphor', 'Фосфор'], ['circle', 'Круг'], ['xy', 'XY']];
+export const SCOPES = [['beam', T('Луч')], ['phosphor', T('Фосфор')], ['circle', T('Круг')], ['xy', 'XY']];
 const note = () => document.getElementById('viz-note');
 
 function ensure() {
@@ -27,7 +28,7 @@ function paintNote() {
   const el = note(); if (!el) return;
   const st = fx.FX.state, bad = st === 'failed' || st === 'bare';
   el.hidden = !bad;
-  if (bad) el.textContent = 'Визуализатор не запустился: ' + fx.FX.error;
+  if (bad) el.textContent = T('Визуализатор не запустился: ') + fx.FX.error;
 }
 bus.on('fx-state', paintNote);
 
@@ -269,7 +270,7 @@ function render() {
     let sum = 0; for (let k = 0; k < freq.length; k += 4) sum += freq[k];
     if (sum > 0 || audio.muted || audio.currentTime < 6) { silentSince = 0; if (fx.FX.state === 'ready') note().hidden = true; }
     else if (!silentSince) silentSince = now;
-    else if (now - silentSince > 5000 && note()) { note().hidden = false; note().textContent = 'Визуализатор не получает звук от браузера (состояние аудио: ' + (fx.FX.ctx ? fx.FX.ctx.state : 'нет') + ').'; }
+    else if (now - silentSince > 5000 && note()) { note().hidden = false; note().textContent = T('Визуализатор не получает звук от браузера (состояние аудио: ') + (fx.FX.ctx ? fx.FX.ctx.state : T('нет')) + ').'; }
   } else silentSince = 0;
   const b = bars(), r = ring();
   const key = mode === 'scope' ? 'scope:' + s.scopeStyle : mode;

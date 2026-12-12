@@ -1,4 +1,5 @@
 // Мелкие помощники: DOM, иконки, время, всплывающие сообщения, события.
+import { T, tp } from '../../i18n/index.js';
 export const $ = (s, r = document) => r.querySelector(s);
 export const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
@@ -70,18 +71,14 @@ export function fmtTime(s) {
 }
 export function fmtTotal(sec) {
   const m = Math.round(sec / 60);
-  if (m < 60) return `${m} мин`;
-  return `${Math.floor(m / 60)} ч ${m % 60} мин`;
+  if (m < 60) return T('{0} мин', m);
+  return T('{0} ч {1} мин', Math.floor(m / 60), m % 60);
 }
-export function plural(n, one, few, many) {
-  const a = Math.abs(n) % 100, b = a % 10;
-  if (a > 10 && a < 20) return many;
-  if (b > 1 && b < 5) return few;
-  return b === 1 ? one : many;
-}
+// формы — русские (один, два, пять); перевод и правила склонения языка — в i18n
+export function plural(n, one, few, many) { return tp(n, one, few, many); }
 export function fmtCount(n) {
-  if (n >= 1e6) return (n / 1e6).toFixed(1).replace('.0', '') + ' млн';
-  if (n >= 1e3) return Math.round(n / 1e3) + ' тыс.';
+  if (n >= 1e6) return (n / 1e6).toFixed(1).replace('.0', '') + T(' млн');
+  if (n >= 1e3) return Math.round(n / 1e3) + T(' тыс.');
   return String(n);
 }
 export const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };

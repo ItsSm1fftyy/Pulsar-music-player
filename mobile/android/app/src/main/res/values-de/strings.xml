@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="channel_name">Wiedergabe</string>
+    <string name="channel_desc">Aktueller Titel und Steuerung</string>
+    <string name="act_prev">Zurück</string>
+    <string name="act_pause">Pause</string>
+    <string name="act_play">Abspielen</string>
+    <string name="act_next">Weiter</string>
+</resources>

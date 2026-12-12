@@ -5,15 +5,16 @@ import { $, h, icon, bus, debounce, clamp, fmtTime, toast } from './util.js';
 import { modal } from './ui.js';
 import { current } from './theme.js';
 import * as fx from './audiofx.js';
+import { T } from '../../i18n/index.js';
 
 let setCfg = () => {}, refreshRows = () => {};
 let eqEl = null, fxEl = null, spEl = null, eqUi = null, spUi = null;
 
 export function init(o) {
   setCfg = o.setCfg; refreshRows = o.refreshRows || refreshRows;
-  eqEl = h('aside', { id: 'eq-pop', class: 'glass pop', 'aria-label': 'Эквалайзер' });
-  fxEl = h('aside', { id: 'fx-pop', class: 'glass pop', 'aria-label': 'Скорость трека' });
-  spEl = h('aside', { id: 'sp-pop', class: 'glass pop', 'aria-label': 'Пространство' });
+  eqEl = h('aside', { id: 'eq-pop', class: 'glass pop', 'aria-label': T('Эквалайзер') });
+  fxEl = h('aside', { id: 'fx-pop', class: 'glass pop', 'aria-label': T('Скорость трека') });
+  spEl = h('aside', { id: 'sp-pop', class: 'glass pop', 'aria-label': T('Пространство') });
   document.body.append(eqEl, fxEl, spEl);
   $('#b-eq').addEventListener('click', () => toggleEq());
   $('#b-fx').addEventListener('click', () => toggleFx());
@@ -40,7 +41,7 @@ export function toggleEq(force) {
 export function toggleFx(force) {
   const on = force == null ? !fxEl.classList.contains('open') : force;
   if (on) {
-    if (!S.cur) { toast('Сначала выберите трек'); return; }
+    if (!S.cur) { toast(T('Сначала выберите трек')); return; }
     setOpen(eqEl, '#b-eq', false); setOpen(spEl, '#b-sp', false); buildFx();
   }
   setOpen(fxEl, '#b-fx', on);
@@ -52,16 +53,16 @@ export const fxLabel = (f) => {
   if (!f) return '';
   const parts = [];
   if (Math.abs((f.rate || 1) - 1) > 0.004) parts.push('×' + String(+f.rate.toFixed(2)).replace('.', ','));
-  if (f.reverb > 0) parts.push('реверб');
-  if (f.eq) parts.push('свой экв.');
-  if (f.space) parts.push('пространство');
+  if (f.reverb > 0) parts.push(T('реверб'));
+  if (f.eq) parts.push(T('свой экв.'));
+  if (f.space) parts.push(T('пространство'));
   return parts.join(' + ');
 };
 function paintChip() {
   const t = S.cur, f = t && t.fx, chip = $('#fx-chip'), b = $('#b-fx');
   if (!chip) return;
   const sp = hasSpeed(f);
-  chip.hidden = !sp; chip.textContent = sp ? (Math.abs(f.rate - 1) > 0.004 ? '×' + String(+f.rate.toFixed(2)).replace('.', ',') : 'эфф.') : '';
+  chip.hidden = !sp; chip.textContent = sp ? (Math.abs(f.rate - 1) > 0.004 ? '×' + String(+f.rate.toFixed(2)).replace('.', ',') : T('эфф.')) : '';
   b.classList.toggle('has', sp);
   const eq = $('#b-eq'); if (eq) { eq.classList.toggle('has', fx.eqActive()); eq.classList.toggle('own', fx.eqOwn()); }
   const sb = $('#b-sp'); if (sb) { sb.classList.toggle('has', fx.spaceActive()); sb.classList.toggle('own', fx.spaceOwn()); }
@@ -98,12 +99,12 @@ function curve(canvas, gains, on) {
 export function refreshEq() { if (eqUi) eqUi.paint(); paintChip(); }
 
 function buildEq() {
-  const onSw = h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-label': 'Эквалайзер включён', 'aria-checked': String(fx.eqState().on) });
+  const onSw = h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-label': T('Эквалайзер включён'), 'aria-checked': String(fx.eqState().on) });
   onSw.addEventListener('click', () => set({ eqOn: !fx.eqState().on }));
   // Для кого настройка: для всех треков (общая) или только для играющего (сохраняется у трека и включается сама при его запуске)
-  const scope = h('div', { class: 'seg eq-scope', role: 'group', 'aria-label': 'Для каких треков' },
-    h('button', { type: 'button', dataset: { v: 'all' }, onclick: () => setOwn(false) }, 'Для всех треков'),
-    h('button', { type: 'button', dataset: { v: 'own' }, onclick: () => setOwn(true) }, 'Только для этого трека'));
+  const scope = h('div', { class: 'seg eq-scope', role: 'group', 'aria-label': T('Для каких треков') },
+    h('button', { type: 'button', dataset: { v: 'all' }, onclick: () => setOwn(false) }, T('Для всех треков')),
+    h('button', { type: 'button', dataset: { v: 'own' }, onclick: () => setOwn(true) }, T('Только для этого трека')));
   const scopeNote = h('div', { class: 'pop-note soft eq-scope-note' });
   const note = h('div', { class: 'pop-note', hidden: true });
   const cv = h('canvas', { class: 'eq-curve' });
@@ -116,40 +117,40 @@ function buildEq() {
   fx.PRESETS.forEach(([k, name, gains]) => chips.append(h('button', { type: 'button', class: 'chip-btn' + (k === 'superbass' ? ' hot' : ''), dataset: { k },
     onclick: () => set(k === 'superbass' ? { eqPreset: k, eqGains: gains.slice(), eqBass: Math.max(18, fx.eqState().bass), eqOn: true } : { eqPreset: k, eqGains: gains.slice(), eqOn: true }) }, name)));
   // Супер бас-буст: до +30 дБ поверх полос
-  const bass = h('input', { type: 'range', min: 0, max: fx.BASS_MAX, step: 1, 'aria-label': 'Супер бас-буст' });
+  const bass = h('input', { type: 'range', min: 0, max: fx.BASS_MAX, step: 1, 'aria-label': T('Супер бас-буст') });
   bass.addEventListener('input', () => set({ eqBass: Number(bass.value), eqOn: true }));
   const bassVal = h('span', { class: 'val' });
-  const bassSw = h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-label': 'Супер бас-буст включён' });
+  const bassSw = h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-label': T('Супер бас-буст включён') });
   bassSw.addEventListener('click', () => set({ eqBass: fx.eqState().bass > 0 ? 0 : 18, eqOn: true }));
-  const pre = h('input', { type: 'range', min: -12, max: 12, step: 0.5, 'aria-label': 'Предусилитель' });
+  const pre = h('input', { type: 'range', min: -12, max: 12, step: 0.5, 'aria-label': T('Предусилитель') });
   pre.addEventListener('input', () => set({ eqPre: Number(pre.value), eqOn: true }));
   const preVal = h('span', { class: 'val' });
-  const autoSw = h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-label': 'Защита от перегрузки' });
+  const autoSw = h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-label': T('Защита от перегрузки') });
   autoSw.addEventListener('click', () => set({ eqAuto: current().eqAuto === false }));
-  const reset = h('button', { class: 'btn sm', type: 'button', onclick: () => set({ eqPreset: 'flat', eqGains: new Array(10).fill(0), eqPre: 0, eqBass: 0 }) }, 'Сбросить');
+  const reset = h('button', { class: 'btn sm', type: 'button', onclick: () => set({ eqPreset: 'flat', eqGains: new Array(10).fill(0), eqPre: 0, eqBass: 0 }) }, T('Сбросить'));
 
   eqEl.replaceChildren(
-    h('header', {}, h('span', {}, 'Эквалайзер'), h('span', { class: 'hd-r' }, onSw, h('button', { class: 'icon-btn sm', 'aria-label': 'Закрыть', html: icon('close'), onclick: () => toggleEq(false) }))),
+    h('header', {}, h('span', {}, T('Эквалайзер')), h('span', { class: 'hd-r' }, onSw, h('button', { class: 'icon-btn sm', 'aria-label': T('Закрыть'), html: icon('close'), onclick: () => toggleEq(false) }))),
     scope, scopeNote,
     note,
     h('div', { class: 'eq-stage' }, cv, bands),
-    h('div', { class: 'pop-row bass-row' }, h('label', { title: 'Подъём баса ниже 90 Гц и «саба» около 50 Гц, до +30 дБ. Общий уровень при этом опускается, а пики срезает ограничитель, чтобы не было хрипа.' }, 'Супер бас-буст'), bassSw, bass, bassVal),
-    h('div', { class: 'pop-row' }, h('label', {}, 'Предусилитель'), pre, preVal),
-    h('div', { class: 'pop-row' }, h('label', { title: 'Если полосы поднимают звук, общий уровень чуть опускается, чтобы не было хрипа' }, 'Защита от перегрузки'), h('span', { class: 'sp' }), autoSw, reset),
-    h('div', { class: 'pop-h' }, 'Пресеты по жанрам'), chips);
+    h('div', { class: 'pop-row bass-row' }, h('label', { title: T('Подъём баса ниже 90 Гц и «саба» около 50 Гц, до +30 дБ. Общий уровень при этом опускается, а пики срезает ограничитель, чтобы не было хрипа.') }, T('Супер бас-буст')), bassSw, bass, bassVal),
+    h('div', { class: 'pop-row' }, h('label', {}, T('Предусилитель')), pre, preVal),
+    h('div', { class: 'pop-row' }, h('label', { title: T('Если полосы поднимают звук, общий уровень чуть опускается, чтобы не было хрипа') }, T('Защита от перегрузки')), h('span', { class: 'sp' }), autoSw, reset),
+    h('div', { class: 'pop-h' }, T('Пресеты по жанрам')), chips);
 
   const paint = () => {
     const c = fx.eqState(), g = fx.eqGains(), t = S.cur;
     onSw.setAttribute('aria-checked', String(c.on)); eqEl.classList.toggle('off', !c.on);
     [...scope.children].forEach((b) => { b.classList.toggle('on', (b.dataset.v === 'own') === c.own); b.disabled = !t && b.dataset.v === 'own'; });
-    scopeNote.textContent = c.own ? `Сохранено у трека «${t ? t.title : ''}»: включится само, когда он заиграет. У остальных треков общий эквалайзер.`
-      : 'Общая настройка. Треки со своим эквалайзером играют со своим.';
+    scopeNote.textContent = c.own ? T('Сохранено у трека «{0}»: включится само, когда он заиграет. У остальных треков общий эквалайзер.', t ? t.title : '')
+      : T('Общая настройка. Треки со своим эквалайзером играют со своим.');
     vb.forEach((b, i) => b.set(g[i]));
     [...chips.children].forEach((b) => b.classList.toggle('on', b.dataset.k === c.preset));
     pre.value = String(c.pre); pre.style.setProperty('--p', ((c.pre + 12) / 24) * 100 + '%');
-    preVal.textContent = (c.pre > 0 ? '+' : '') + c.pre.toFixed(1) + ' дБ';
+    preVal.textContent = (c.pre > 0 ? '+' : '') + c.pre.toFixed(1) + T(' дБ');
     bass.value = String(c.bass); bass.style.setProperty('--p', (c.bass / fx.BASS_MAX) * 100 + '%');
-    bassVal.textContent = c.bass > 0 ? '+' + Math.round(c.bass) + ' дБ' : 'выкл';
+    bassVal.textContent = c.bass > 0 ? '+' + Math.round(c.bass) + T(' дБ') : T('выкл');
     bassSw.setAttribute('aria-checked', String(c.bass > 0));
     eqEl.classList.toggle('bass-on', c.bass > 0);
     autoSw.setAttribute('aria-checked', String(current().eqAuto !== false));
@@ -159,7 +160,7 @@ function buildEq() {
     paint,
     note: () => {
       const bad = (fx.FX.state === 'failed' || fx.FX.state === 'bare') && fx.eqState().on;
-      note.hidden = !bad; if (bad) note.textContent = 'Эквалайзер не запустился: ' + fx.FX.error;
+      note.hidden = !bad; if (bad) note.textContent = T('Эквалайзер не запустился: ') + fx.FX.error;
     },
   };
   paint(); eqUi.note();
@@ -199,10 +200,10 @@ function setOwn(own) {
   if (own) {
     const c = fx.eqState();
     saveTrackEq(t, { on: true, preset: c.preset, gains: fx.eqGains(), pre: c.pre, bass: c.bass });
-    toast('Эквалайзер сохранён для трека «' + t.title + '»', 'ok');
+    toast(T('Эквалайзер сохранён для трека «') + t.title + '»', 'ok');
   } else {
     saveTrackEq(t, undefined);
-    toast('У трека снова общий эквалайзер');
+    toast(T('У трека снова общий эквалайзер'));
   }
   fx.sync();
   if (eqUi) { eqUi.paint(); eqUi.note(); }
@@ -213,13 +214,13 @@ function setOwn(own) {
 function vband(i, onChange) {
   const knob = h('b', { class: 'vb-knob' }), fill = h('i', { class: 'vb-fill' }), track = h('div', { class: 'vb-track' }, fill, knob);
   const val = h('span', { class: 'vb-val' });
-  const el = h('div', { class: 'vb', role: 'slider', tabindex: '0', 'aria-label': fx.BANDS[i] + ' Гц', 'aria-valuemin': '-12', 'aria-valuemax': '12', 'aria-orientation': 'vertical' },
-    val, track, h('span', { class: 'vb-hz', title: fx.BANDS[i] + ' Гц' }, fx.BAND_LABELS[i]));
+  const el = h('div', { class: 'vb', role: 'slider', tabindex: '0', 'aria-label': fx.BANDS[i] + T(' Гц'), 'aria-valuemin': '-12', 'aria-valuemax': '12', 'aria-orientation': 'vertical' },
+    val, track, h('span', { class: 'vb-hz', title: fx.BANDS[i] + T(' Гц') }, fx.BAND_LABELS[i]));
   let v = 0;
   const show = (x) => {
     v = x; const f = (x + 12) / 24;
     knob.style.bottom = f * 100 + '%'; fill.style.height = Math.abs(x) / 24 * 100 + '%'; fill.style.bottom = (x >= 0 ? 50 : 50 - Math.abs(x) / 24 * 100) + '%';
-    val.textContent = (x > 0 ? '+' : '') + (Math.abs(x) < 0.05 ? '0' : x.toFixed(1)); el.setAttribute('aria-valuenow', String(x)); el.setAttribute('aria-valuetext', val.textContent + ' дБ');
+    val.textContent = (x > 0 ? '+' : '') + (Math.abs(x) < 0.05 ? '0' : x.toFixed(1)); el.setAttribute('aria-valuenow', String(x)); el.setAttribute('aria-valuetext', val.textContent + T(' дБ'));
   };
   const fromEvent = (e) => {
     const r = track.getBoundingClientRect(), f = clamp(1 - (e.clientY - r.top) / r.height, 0, 1);
@@ -240,7 +241,7 @@ function vband(i, onChange) {
 
 // ================================================================ скорость трека
 export const FX_PRESETS = [
-  ['Обычная', { rate: 1, reverb: 0 }],
+  [T('Обычная'), { rate: 1, reverb: 0 }],
   ['Speed up', { rate: 1.25, reverb: 0 }],
   ['Nightcore', { rate: 1.4, reverb: 0 }],
   ['Slowed', { rate: 0.85, reverb: 0 }],
@@ -275,13 +276,13 @@ export function fxControls(t) {
   const put = (p) => setTrackFx(t, { rate: cur().rate, reverb: cur().reverb, ...p, pitch, eq: t.fx && t.fx.eq, space: t.fx && t.fx.space });
   const chips = h('div', { class: 'chips' });
   FX_PRESETS.forEach(([name, p], i) => chips.append(h('button', { type: 'button', class: 'chip-btn', dataset: { i }, onclick: () => { put(p); paint(); } }, name)));
-  const rate = h('input', { type: 'range', min: 0.5, max: 2, step: 0.01, 'aria-label': 'Скорость' });
+  const rate = h('input', { type: 'range', min: 0.5, max: 2, step: 0.01, 'aria-label': T('Скорость') });
   const rateVal = h('span', { class: 'val' }), info = h('div', { class: 'pop-note soft' });
   rate.addEventListener('input', () => { put({ rate: Number(rate.value) }); paint(true); });
-  const rev = h('input', { type: 'range', min: 0, max: 100, step: 1, 'aria-label': 'Реверберация' });
+  const rev = h('input', { type: 'range', min: 0, max: 100, step: 1, 'aria-label': T('Реверберация') });
   const revVal = h('span', { class: 'val' });
   rev.addEventListener('input', () => { put({ reverb: Number(rev.value) / 100 }); paint(true); });
-  const pitchSw = h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-label': 'Менять тон вместе со скоростью' });
+  const pitchSw = h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-label': T('Менять тон вместе со скоростью') });
   pitchSw.addEventListener('click', () => { pitch = !pitch; put({}); paint(); });
   const reset = h('button', { class: 'btn sm', type: 'button', onclick: () => {
     pitch = true;
@@ -289,7 +290,7 @@ export function fxControls(t) {
     updateTrack(t.id, { fx: keep }, false); saveFx(t.id, keep);
     if (S.cur && S.cur.id === t.id) fx.setTrack(t);
     refreshRows(); paint();
-  } }, 'Вернуть обычное звучание');
+  } }, T('Вернуть обычное звучание'));
   const paint = (dragging) => {
     const c = cur(), semis = 12 * Math.log2(c.rate || 1), dur = t.duration || 0;
     if (!dragging) { rate.value = String(c.rate); rev.value = String(Math.round((c.reverb || 0) * 100)); }
@@ -297,25 +298,25 @@ export function fxControls(t) {
     rateVal.textContent = '×' + c.rate.toFixed(2).replace('.', ',');
     revVal.textContent = Math.round((c.reverb || 0) * 100) + '%';
     pitchSw.setAttribute('aria-checked', String(pitch));
-    info.textContent = Math.abs(c.rate - 1) < 0.005 ? (c.reverb > 0 ? 'Темп и тон как в оригинале, добавлена реверберация.' : 'Звучит как в оригинале.')
-      : `${pitch ? `Тон ${semis > 0 ? 'выше' : 'ниже'} на ${Math.abs(semis).toFixed(1).replace('.', ',')} полутона. ` : 'Тон не меняется, меняется только темп. '}Трек будет идти ${fmtTime(dur / c.rate)} вместо ${fmtTime(dur)}.`;
+    info.textContent = Math.abs(c.rate - 1) < 0.005 ? (c.reverb > 0 ? T('Темп и тон как в оригинале, добавлена реверберация.') : T('Звучит как в оригинале.'))
+      : T('{0}Трек будет идти {1} вместо {2}.', pitch ? T('Тон {0} на {1} полутона. ', semis > 0 ? T('выше') : T('ниже'), Math.abs(semis).toFixed(1).replace('.', ',')) : T('Тон не меняется, меняется только темп. '), fmtTime(dur / c.rate), fmtTime(dur));
     const act = FX_PRESETS.findIndex(([, p]) => Math.abs(p.rate - c.rate) < 0.005 && Math.abs(p.reverb - (c.reverb || 0)) < 0.01);
     [...chips.children].forEach((b, i) => b.classList.toggle('on', i === act));
   };
   paint();
   return h('div', { class: 'fx-ctl' },
-    h('div', { class: 'pop-note soft' }, 'Действует только на этот трек. Остальные играют как обычно.'),
+    h('div', { class: 'pop-note soft' }, T('Действует только на этот трек. Остальные играют как обычно.')),
     chips,
-    h('div', { class: 'pop-row' }, h('label', {}, 'Скорость'), rate, rateVal),
-    h('div', { class: 'pop-row' }, h('label', {}, 'Реверберация'), rev, revVal),
-    h('div', { class: 'pop-row' }, h('label', { title: 'Включено: как в speed up и nightcore, голос выше при ускорении и ниже при замедлении. Выключено: меняется только темп.' }, 'Менять тон вместе со скоростью'), h('span', { class: 'sp' }), pitchSw),
+    h('div', { class: 'pop-row' }, h('label', {}, T('Скорость')), rate, rateVal),
+    h('div', { class: 'pop-row' }, h('label', {}, T('Реверберация')), rev, revVal),
+    h('div', { class: 'pop-row' }, h('label', { title: T('Включено: как в speed up и nightcore, голос выше при ускорении и ниже при замедлении. Выключено: меняется только темп.') }, T('Менять тон вместе со скоростью')), h('span', { class: 'sp' }), pitchSw),
     info, h('div', { class: 'pop-row end' }, reset));
 }
 
 function buildFx() {
   const t = S.cur; if (!t) return;
   fxEl.replaceChildren(
-    h('header', {}, h('span', {}, 'Скорость трека'), h('span', { class: 'hd-r' }, h('button', { class: 'icon-btn sm', 'aria-label': 'Закрыть', html: icon('close'), onclick: () => toggleFx(false) }))),
+    h('header', {}, h('span', {}, T('Скорость трека')), h('span', { class: 'hd-r' }, h('button', { class: 'icon-btn sm', 'aria-label': T('Закрыть'), html: icon('close'), onclick: () => toggleFx(false) }))),
     h('div', { class: 'pop-track' }, t.title), fxControls(t));
 }
 bus.on('track', () => {
@@ -325,18 +326,18 @@ bus.on('track', () => {
 
 // Из меню трека: окно с теми же настройками для любого трека библиотеки
 export function openFxModal(t) {
-  modal({ title: 'Скорость трека', wide: false, body: [h('div', { class: 'pop-track' }, t.title), fxControls(t)], actions: [{ label: 'Готово', primary: true }] });
+  modal({ title: T('Скорость трека'), wide: false, body: [h('div', { class: 'pop-track' }, t.title), fxControls(t)], actions: [{ label: T('Готово'), primary: true }] });
 }
 
 
 // ================================================================ пространство: ширина, эхо, звук по кругу
 export const SP_PRESETS = [
-  ['off', 'Выкл', { width: 0, echo: 0, orbit: 0 }],
-  ['wide', 'Широкая сцена', { width: 0.7, echo: 0, orbit: 0 }],
-  ['8d', '8D (по кругу)', { width: 0.25, echo: 0, orbit: 0.9, orbitSec: 8 }],
-  ['echo', 'Эхо в горах', { width: 0.2, echo: 0.5, echoTime: 0.45, orbit: 0 }],
-  ['hall', 'Стадион', { width: 0.6, echo: 0.3, echoTime: 0.22, orbit: 0 }],
-  ['space', 'Космос', { width: 0.8, echo: 0.35, echoTime: 0.6, orbit: 0.5, orbitSec: 14 }],
+  ['off', T('Выкл'), { width: 0, echo: 0, orbit: 0 }],
+  ['wide', T('Широкая сцена'), { width: 0.7, echo: 0, orbit: 0 }],
+  ['8d', T('8D (по кругу)'), { width: 0.25, echo: 0, orbit: 0.9, orbitSec: 8 }],
+  ['echo', T('Эхо в горах'), { width: 0.2, echo: 0.5, echoTime: 0.45, orbit: 0 }],
+  ['hall', T('Стадион'), { width: 0.6, echo: 0.3, echoTime: 0.22, orbit: 0 }],
+  ['space', T('Космос'), { width: 0.8, echo: 0.35, echoTime: 0.6, orbit: 0.5, orbitSec: 14 }],
 ];
 const SP_SETTING = { width: 'spWidth', echo: 'spEcho', echoTime: 'spEchoTime', orbit: 'spOrbit', orbitSec: 'spOrbitSec' };
 
@@ -366,7 +367,7 @@ function spOwn(own) {
   if (own && cur.width + cur.echo + cur.orbit < 0.01) space.width = 0.01;  // чтобы трек получил своё пространство, даже если сейчас всё выключено
   const next = normalizeFx({ ...(t.fx || { rate: 1, pitch: true, reverb: 0 }), space });
   updateTrack(t.id, { fx: next }, false); saveFx(t.id, next); fx.setTrack(t); refreshRows();
-  toast(own ? 'Пространство сохранено для трека «' + t.title + '»' : 'У трека снова общее пространство', own ? 'ok' : '');
+  toast(own ? T('Пространство сохранено для трека «') + t.title + '»' : T('У трека снова общее пространство'), own ? 'ok' : '');
   if (spUi) spUi.paint(); paintChip();
 }
 
@@ -379,31 +380,31 @@ function slider(label, min, max, step, get, put, fmt, title) {
 }
 
 function buildSp() {
-  const scope = h('div', { class: 'seg eq-scope', role: 'group', 'aria-label': 'Для каких треков' },
-    h('button', { type: 'button', dataset: { v: 'all' }, onclick: () => spOwn(false) }, 'Для всех треков'),
-    h('button', { type: 'button', dataset: { v: 'own' }, onclick: () => spOwn(true) }, 'Только для этого трека'));
+  const scope = h('div', { class: 'seg eq-scope', role: 'group', 'aria-label': T('Для каких треков') },
+    h('button', { type: 'button', dataset: { v: 'all' }, onclick: () => spOwn(false) }, T('Для всех треков')),
+    h('button', { type: 'button', dataset: { v: 'own' }, onclick: () => spOwn(true) }, T('Только для этого трека')));
   const note = h('div', { class: 'pop-note soft' });
-  const pct = (v) => (v > 0.005 ? Math.round(v * 100) + '%' : 'выкл');
+  const pct = (v) => (v > 0.005 ? Math.round(v * 100) + '%' : T('выкл'));
   const S_ = () => fx.spaceState();
   const rows = [
-    slider('Пространственный звук', 0, 1, 0.01, () => S_().width, (v) => spSet({ width: v }), pct, 'Стерео шире: звук выходит за пределы колонок или наушников. На моно-записях почти не слышно.'),
-    slider('Эхо', 0, 1, 0.01, () => S_().echo, (v) => spSet({ echo: v }), pct, 'Затухающие повторы звука'),
-    slider('Задержка эха', 0.05, 1, 0.01, () => S_().echoTime, (v) => spSet({ echoTime: v }), (v) => Math.round(v * 1000) + ' мс'),
-    slider('Звук по кругу (8D)', 0, 1, 0.01, () => S_().orbit, (v) => spSet({ orbit: v }), pct, 'Звук вращается вокруг головы. Лучше всего слышно в наушниках.'),
-    slider('Один круг за', 2, 30, 0.5, () => S_().orbitSec, (v) => spSet({ orbitSec: v }), (v) => String(v).replace('.', ',') + ' с'),
+    slider(T('Пространственный звук'), 0, 1, 0.01, () => S_().width, (v) => spSet({ width: v }), pct, T('Стерео шире: звук выходит за пределы колонок или наушников. На моно-записях почти не слышно.')),
+    slider(T('Эхо'), 0, 1, 0.01, () => S_().echo, (v) => spSet({ echo: v }), pct, T('Затухающие повторы звука')),
+    slider(T('Задержка эха'), 0.05, 1, 0.01, () => S_().echoTime, (v) => spSet({ echoTime: v }), (v) => Math.round(v * 1000) + T(' мс')),
+    slider(T('Звук по кругу (8D)'), 0, 1, 0.01, () => S_().orbit, (v) => spSet({ orbit: v }), pct, T('Звук вращается вокруг головы. Лучше всего слышно в наушниках.')),
+    slider(T('Один круг за'), 2, 30, 0.5, () => S_().orbitSec, (v) => spSet({ orbitSec: v }), (v) => String(v).replace('.', ',') + T(' с')),
   ];
   const chips = h('div', { class: 'chips' });
   SP_PRESETS.forEach(([k, name, p]) => chips.append(h('button', { type: 'button', class: 'chip-btn', dataset: { k }, onclick: () => spSet({ echoTime: 0.32, orbitSec: 8, ...p }) }, name)));
   spEl.replaceChildren(
-    h('header', {}, h('span', {}, 'Пространство'), h('span', { class: 'hd-r' }, h('button', { class: 'icon-btn sm', 'aria-label': 'Закрыть', html: icon('close'), onclick: () => toggleSp(false) }))),
+    h('header', {}, h('span', {}, T('Пространство')), h('span', { class: 'hd-r' }, h('button', { class: 'icon-btn sm', 'aria-label': T('Закрыть'), html: icon('close'), onclick: () => toggleSp(false) }))),
     scope, note, ...rows.map((r) => r.row),
-    h('div', { class: 'pop-note soft' }, 'Пространственный звук слышен только в наушниках: динамики телефона стоят рядом, и разница между каналами пропадает. Звук по кругу в динамиках слышен как плавный переход слева направо.'),
-    h('div', { class: 'pop-h' }, 'Готовые варианты'), chips);
+    h('div', { class: 'pop-note soft' }, T('Пространственный звук слышен только в наушниках: динамики телефона стоят рядом, и разница между каналами пропадает. Звук по кругу в динамиках слышен как плавный переход слева направо.')),
+    h('div', { class: 'pop-h' }, T('Готовые варианты')), chips);
   const paint = () => {
     const c = fx.spaceState(), t = S.cur;
     [...scope.children].forEach((b) => { b.classList.toggle('on', (b.dataset.v === 'own') === c.own); b.disabled = !t && b.dataset.v === 'own'; });
-    note.textContent = c.own ? `Сохранено у трека «${t ? t.title : ''}»: включится само, когда он заиграет. У остальных треков общее пространство.`
-      : 'Общая настройка. Треки со своим пространством играют со своим.';
+    note.textContent = c.own ? T('Сохранено у трека «{0}»: включится само, когда он заиграет. У остальных треков общее пространство.', t ? t.title : '')
+      : T('Общая настройка. Треки со своим пространством играют со своим.');
     rows.forEach((r) => r.paint());
     const act = SP_PRESETS.find(([, , p]) => Math.abs((p.width || 0) - c.width) < 0.02 && Math.abs((p.echo || 0) - c.echo) < 0.02 && Math.abs((p.orbit || 0) - c.orbit) < 0.02);
     [...chips.children].forEach((b) => b.classList.toggle('on', !!act && b.dataset.k === act[0]));

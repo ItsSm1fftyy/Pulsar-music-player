@@ -16,6 +16,7 @@ import * as fxpanel from './fxpanel.js';
 import * as theme from './theme.js';
 import { toggleJobs } from './jobs.js';
 import * as api from './api.js';
+import { T } from '../../i18n/index.js';
 
 const native = Capacitor.isNativePlatform();
 const phone = matchMedia('(max-width: 760px)');
@@ -84,11 +85,11 @@ if (native) {
 }
 
 // ---------------------------------------------------------------- вкладки внизу
-const TABS = [['library', 'home', 'Главная'], ['sc', 'search', 'Поиск'], ['playlists', 'list', 'Плейлисты'], ['favs', 'heart', 'Мне нравится']];
+const TABS = [['library', 'home', T('Главная')], ['sc', 'search', T('Поиск')], ['playlists', 'list', T('Плейлисты')], ['favs', 'heart', T('Мне нравится')]];
 const routeNow = () => (location.hash.slice(2) || 'library').split('?')[0];
 const tabOf = (r) => (r.startsWith('pl/') ? 'playlists' : r);
 
-const tabs = h('nav', { id: 'm-tabs', 'aria-label': 'Разделы' });
+const tabs = h('nav', { id: 'm-tabs', 'aria-label': T('Разделы') });
 for (const [route, ic, label] of TABS) {
   const b = h('button', { class: 'm-tab', type: 'button', dataset: { route }, html: `<i>${icon(ic)}</i><span></span>` });
   b.lastChild.textContent = label;
@@ -123,7 +124,7 @@ const search = $('#search'), searchHint = search.placeholder;
 function arrange() {
   if (phone.matches) $('#top-actions').append(jobsBtn, setBtn);
   else sideFoot.append(jobsBtn, setBtn);
-  search.placeholder = phone.matches ? 'Найти в библиотеке' : searchHint;   // полная подсказка не влезает в узкое поле
+  search.placeholder = phone.matches ? T('Найти в библиотеке') : searchHint;   // полная подсказка не влезает в узкое поле
 }
 phone.addEventListener('change', arrange);
 arrange();
@@ -148,9 +149,9 @@ bus.on('frame', (t, d) => {   // тонкая полоса прогресса п
 
 // ---------------------------------------------------------------- «Сейчас играет»: обложка или текст
 const np = $('#np');
-np.append(h('div', { id: 'np-label' }, 'Сейчас играет'));
+np.append(h('div', { id: 'np-label' }, T('Сейчас играет')));
 const lyBtn = $('#b-lyrics');
-lyBtn.setAttribute('title', 'Текст песни');
+lyBtn.setAttribute('title', T('Текст песни'));
 let lyMode = false;
 function setLyMode(on) {
   lyMode = on;

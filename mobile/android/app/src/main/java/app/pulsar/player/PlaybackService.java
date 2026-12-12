@@ -110,9 +110,9 @@ public class PlaybackService extends Service {
 
     static String ensureChannel(Context ctx) {
         NotificationManager nm = ctx.getSystemService(NotificationManager.class);
-        if (nm.getNotificationChannel(CHANNEL) == null) {
-            NotificationChannel ch = new NotificationChannel(CHANNEL, "Воспроизведение", NotificationManager.IMPORTANCE_LOW);
-            ch.setDescription("Текущий трек и кнопки управления");
+        {   // создаётся каждый раз: так название канала меняется вместе с языком системы
+            NotificationChannel ch = new NotificationChannel(CHANNEL, ctx.getString(R.string.channel_name), NotificationManager.IMPORTANCE_LOW);
+            ch.setDescription(ctx.getString(R.string.channel_desc));
             ch.setShowBadge(false);
             nm.createNotificationChannel(ch);
         }
@@ -141,11 +141,11 @@ public class PlaybackService extends Service {
             .setShowWhen(false)
             .setOngoing(playing)
             .setCategory(Notification.CATEGORY_TRANSPORT)
-            .addAction(new Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_prev), "Назад", action(ctx, "prev", 1)).build())
+            .addAction(new Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_prev), ctx.getString(R.string.act_prev), action(ctx, "prev", 1)).build())
             .addAction(playing
-                ? new Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_pause), "Пауза", action(ctx, "pause", 2)).build()
-                : new Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_play), "Играть", action(ctx, "play", 2)).build())
-            .addAction(new Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_next), "Дальше", action(ctx, "next", 3)).build())
+                ? new Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_pause), ctx.getString(R.string.act_pause), action(ctx, "pause", 2)).build()
+                : new Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_play), ctx.getString(R.string.act_play), action(ctx, "play", 2)).build())
+            .addAction(new Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_next), ctx.getString(R.string.act_next), action(ctx, "next", 3)).build())
             .setStyle(new Notification.MediaStyle().setMediaSession(p.token()).setShowActionsInCompactView(0, 1, 2));
         if (Build.VERSION.SDK_INT >= 31) b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
         return b.build();

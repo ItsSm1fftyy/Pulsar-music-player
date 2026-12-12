@@ -1,8 +1,9 @@
 // Оформление: темы, цвета, настройки интерфейса и цвета по обложке.
 import { clamp } from './util.js';
+import { T } from '../../i18n/index.js';
 
 export const PRESETS = {
-  mono: { name: 'Графит', bg: '#0b0b0c', surface: '#17171a', fg: '#f3f3f4', dim: '#8b8b93', a: '#ffffff', b: '#a1a1aa' },
+  mono: { name: T('Графит'), bg: '#0b0b0c', surface: '#17171a', fg: '#f3f3f4', dim: '#8b8b93', a: '#ffffff', b: '#a1a1aa' },
   nocturne: { name: 'Nocturne', bg: '#0d0b22', surface: '#1a1640', fg: '#f4f0ff', dim: '#9d97c7', a: '#ff5c8a', b: '#7c5cff' },
   ember: { name: 'Ember', bg: '#170e0c', surface: '#2c1b16', fg: '#fff1e8', dim: '#c4a597', a: '#ff8a3d', b: '#ff3d5a' },
   lagoon: { name: 'Lagoon', bg: '#06161a', surface: '#0e2c33', fg: '#e8fbff', dim: '#86b5bf', a: '#2ee6c5', b: '#3a8bff' },

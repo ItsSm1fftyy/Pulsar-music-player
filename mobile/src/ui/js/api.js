@@ -3,6 +3,7 @@
 import { setPlatform } from '../../core/platform.js';
 import * as core from '../../core/server.js';
 import { capacitorPlatform } from '../../device/capacitor.js';
+import { T } from '../../i18n/index.js';
 
 setPlatform(capacitorPlatform());
 
@@ -15,7 +16,7 @@ const copy = (v) => (v && typeof v === 'object' && !(v instanceof Blob) ? struct
 
 export async function api(method, path, body) {
   try { return copy(await core.handle(method, path, copy(body))); }
-  catch (e) { throw new Error(e && e.message ? e.message : 'Ошибка'); }
+  catch (e) { throw new Error(e && e.message ? e.message : T('Ошибка')); }
 }
 export const get = (p) => api('GET', p);
 export const post = (p, b = {}) => api('POST', p, b);
@@ -25,7 +26,7 @@ export const del = (p) => api('DELETE', p);
 
 export async function upload(file, onProgress) {
   try { return copy(await core.upload(file, onProgress)); }
-  catch (e) { throw new Error(e && e.message ? e.message : 'Ошибка'); }
+  catch (e) { throw new Error(e && e.message ? e.message : T('Ошибка')); }
 }
 
 export async function putBlob(path, blob) { await api('PUT', path, blob); }

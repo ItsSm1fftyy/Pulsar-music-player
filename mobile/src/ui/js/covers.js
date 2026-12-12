@@ -4,6 +4,7 @@
 import { S } from './store.js';
 import { putBlob, rawCoverUrl } from './api.js';
 import { bus } from './util.js';
+import { T } from '../../i18n/index.js';
 
 const failed = new Set();
 let busy = false;
@@ -14,7 +15,7 @@ const SMALL = 300;
 
 async function shrink(id, smallOnly) {
   const r = await fetch(rawCoverUrl({ id, cover: smallOnly ? 2 : 1 }), { cache: 'no-store' });
-  if (!r.ok) throw new Error('нет обложки');
+  if (!r.ok) throw new Error(T('нет обложки'));
   const bmp = await createImageBitmap(await r.blob());
   const draw = (size, q) => {
     const c = document.createElement('canvas'); c.width = c.height = size;

@@ -4,6 +4,7 @@ import { S, updateTrack, artistOf } from './store.js';
 import { bus, toast, clamp, debounce } from './util.js';
 import { current, isLow } from './theme.js';
 import * as fx from './audiofx.js';
+import { T } from '../../i18n/index.js';
 
 export const audio = new Audio();
 audio.preload = 'metadata';
@@ -197,7 +198,7 @@ audio.addEventListener('playing', () => { P.errors = 0; });
 audio.addEventListener('error', () => {
   const t = track();
   P.errors += 1;
-  toast(t ? `Не удалось воспроизвести «${t.title}». Возможно, файл удалён или повреждён.` : 'Ошибка воспроизведения', 'err');
+  toast(t ? T('Не удалось воспроизвести «{0}». Возможно, файл удалён или повреждён.', t.title) : T('Ошибка воспроизведения'), 'err');
   if (P.errors < Math.min(5, P.queue.length) && P.queue.length > 1) setTimeout(() => next(true), 700);
 });
 audio.addEventListener('seeked', updatePosition);

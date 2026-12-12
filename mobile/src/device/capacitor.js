@@ -5,6 +5,7 @@ import { CapacitorHttp } from '@capacitor/core';
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { NetError } from '../core/platform.js';
 import { toBase64, fromBase64 } from '../core/bytes.js';
+import { T } from '../i18n/index.js';
 
 const DIR = Directory.External;
 const CHUNK = 3 << 20;   // крупные данные пишем частями: через мост они идут строкой base64
@@ -63,10 +64,10 @@ const fs = {
 // Сообщения Java о сбоях сети переводим на человеческий язык
 function netMessage(e) {
   const m = (e && e.message) || String(e);
-  if (/Unable to resolve host|UnknownHost|No address associated/i.test(m)) return 'нет интернета (адрес сервера не находится)';
-  if (/timed? ?out/i.test(m)) return 'сервер долго не отвечает';
-  if (/Failed to connect|Connection refused|Network is unreachable|ENETUNREACH|ECONNREFUSED/i.test(m)) return 'нет соединения с сервером';
-  if (/reset|abort|unexpected end of stream|closed/i.test(m)) return 'соединение оборвалось';
+  if (/Unable to resolve host|UnknownHost|No address associated/i.test(m)) return T('нет интернета (адрес сервера не находится)');
+  if (/timed? ?out/i.test(m)) return T('сервер долго не отвечает');
+  if (/Failed to connect|Connection refused|Network is unreachable|ENETUNREACH|ECONNREFUSED/i.test(m)) return T('нет соединения с сервером');
+  if (/reset|abort|unexpected end of stream|closed/i.test(m)) return T('соединение оборвалось');
   return m;
 }
 

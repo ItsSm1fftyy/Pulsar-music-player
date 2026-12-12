@@ -1,10 +1,11 @@
 // Очередь фоновых задач (загрузки, импорт плейлистов, поиск текстов).
 // Одновременно выполняется не больше limitFn() задач, остальные ждут.
+import { T } from '../i18n/index.js';
 
 const NET_RETRIES = [10, 30, 60];
 
 export class Cancelled extends Error {
-  constructor() { super('Отменено'); }
+  constructor() { super(T('Отменено')); }
 }
 
 class Job {
@@ -96,7 +97,7 @@ export class Jobs {
   // Пропала сеть (телефон уснул, сменил Wi-Fi): ставим задачу обратно в очередь через 10, 30, 60 с
   _later(job) {
     const sec = this.netDelays[job.netTries++];
-    job.state = 'queued'; job.progress = 0; job.stage = `Нет связи, повторю через ${sec} с`;
+    job.state = 'queued'; job.progress = 0; job.stage = T('Нет связи, повторю через {0} с', sec);
     this.waiting += 1;
     setTimeout(() => {
       this.waiting -= 1;

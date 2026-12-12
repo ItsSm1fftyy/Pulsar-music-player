@@ -6,6 +6,7 @@ import * as sc from './sc.js';
 import * as tags from './tags.js';
 import { Cancelled } from './jobs.js';
 import { utf8 } from './bytes.js';
+import { T } from '../i18n/index.js';
 
 // Ошибка из-за данных пользователя (как ValueError в Python): интерфейс показывает её как есть
 export class UserError extends Error {
@@ -86,7 +87,7 @@ export class Library {
   // ---------------------------------------------------------- тексты
   async findLyrics(tid, force = true) {
     const tr = this.db.track(tid);
-    if (!tr) throw new UserError('Трек не найден');
+    if (!tr) throw new UserError(T('Трек не найден'));
     if (!force && (tr.lyrics === 'synced' || tr.lyrics === 'plain')) return { kind: tr.lyrics, text: (await this.readLyrics(tid)).text };
     const res = await lyrics.find(tr.title, tr.artist, tr.album, tr.duration, '', !!this.settings.get('lyrics_more', true));
     if (res.kind === 'synced' || res.kind === 'plain') await this.storeFound(tr, res);
@@ -103,9 +104,9 @@ export class Library {
   // Пользователь выбрал вариант текста из списка (LRCLIB или NetEase)
   async useLyrics(tid, rid, meta = null) {
     const tr = this.db.track(tid);
-    if (!tr) throw new UserError('Трек не найден');
+    if (!tr) throw new UserError(T('Трек не найден'));
     const res = await lyrics.fetchRecord(rid, meta);
-    if (!res) throw new UserError(typeof rid === 'string' ? 'Такого текста нет' : 'В LRCLIB нет такого текста');
+    if (!res) throw new UserError(typeof rid === 'string' ? T('Такого текста нет') : T('В LRCLIB нет такого текста'));
     await this.storeFound(tr, res);
     return res;
   }
@@ -113,7 +114,7 @@ export class Library {
   // Текст по ссылке LRCLIB. Одна запись применяется сразу, ссылка поиска возвращает список для выбора.
   async linkLyrics(tid, text) {
     const tr = this.db.track(tid);
-    if (!tr) throw new UserError('Трек не найден');
+    if (!tr) throw new UserError(T('Трек не найден'));
     const got = await lyrics.fromLink(text, tr.title, tr.artist, tr.duration);
     if (got.mode === 'list') return { applied: false, items: got.items };
     await this.storeFound(tr, got.res);
@@ -130,7 +131,7 @@ export class Library {
     }
     if (kind === null) kind = (text.match(SYNCED_RX) || []).length >= 2 ? 'synced' : 'plain';
     await P.fs.write(`${LYRICS}/${tid}.${kind === 'synced' ? 'lrc' : 'txt'}`, text);
-    if (meta === null) this.db.updateTrack(tid, { lyrics: kind, lyr_match: 'вручную' });
+    if (meta === null) this.db.updateTrack(tid, { lyrics: kind, lyr_match: T('вручную') });
     else this.db.updateTrack(tid, { lyrics: kind, lyr_match: meta.match, lyr_dur: meta.dur, lyr_scale: meta.scale });
     return kind;
   }
@@ -146,10 +147,10 @@ export class Library {
   queueLyrics(tid) {
     const tr = this.db.track(tid);
     if (!tr) return null;
-    return this.jobs.add('lyrics', `Текст: ${tr.title}`, async (job) => {
-      job.stage = 'Ищу текст';
+    return this.jobs.add('lyrics', T('Текст: {0}', tr.title), async (job) => {
+      job.stage = T('Ищу текст');
       const res = await this.findLyrics(tid, false);
-      job.stage = { synced: 'Текст найден', plain: 'Найден текст без таймингов' }[res.kind] || 'Текста нет';
+      job.stage = { synced: T('Текст найден'), plain: T('Найден текст без таймингов') }[res.kind] || T('Текста нет');
     });
   }
 
@@ -184,24 +185,24 @@ export class Library {
 
   // Импорт плейлиста. С playlistId докачивает новые треки в уже существующий плейлист.
   enqueueImport(url, name = null, playlistId = null) {
-    return this.jobs.add('import', `Импорт: ${url.split('soundcloud.com/').pop().slice(0, 60)}`, async (job) => {
-      job.stage = 'Читаю плейлист';
+    return this.jobs.add('import', T('Импорт: {0}', url.split('soundcloud.com/').pop().slice(0, 60)), async (job) => {
+      job.stage = T('Читаю плейлист');
       const res = await this.scExpand(url);
       const tracks = res.tracks;
-      if (!tracks.length) throw new UserError('В плейлисте нет доступных треков');
+      if (!tracks.length) throw new UserError(T('В плейлисте нет доступных треков'));
       let pid;
       if (playlistId !== null) {
-        if (!this.db.playlist(playlistId)) throw new UserError('Плейлист не найден');
+        if (!this.db.playlist(playlistId)) throw new UserError(T('Плейлист не найден'));
         pid = playlistId;
-      } else pid = this.db.addPlaylist((name || res.title).trim() || 'Плейлист SoundCloud', url);
+      } else pid = this.db.addPlaylist((name || res.title).trim() || T('Плейлист SoundCloud'), url);
       job.meta.playlist = pid;
       for (let i = 0; i < tracks.length; i++) {
         if (job.cancelled()) break;
         job.progress = (i + 1) / tracks.length;
-        job.stage = `В очередь: ${i + 1} из ${tracks.length}`;
+        job.stage = T('В очередь: {0} из {1}', i + 1, tracks.length);
         this.enqueueSc(tracks[i], pid, playlistId !== null ? null : i);
       }
-      job.stage = `Поставлено в загрузку: ${tracks.length}`;
+      job.stage = T('Поставлено в загрузку: {0}', tracks.length);
       return pid;
     });
   }
@@ -210,13 +211,13 @@ export class Library {
     let dupe = this.db.findDupe({ scId: info.sc_id || null, scUrl: info.url || null });
     if (dupe) {
       if (playlistId !== null) this.db.playlistAdd(playlistId, dupe.id, pos);
-      job.stage = 'Уже в библиотеке';
+      job.stage = T('Уже в библиотеке');
       return dupe.id;
     }
 
     info = { ...info };
     if (info.sc_id) {
-      job.stage = 'Читаю данные трека';
+      job.stage = T('Читаю данные трека');
       try {  // свежие метаданные и токен доступа: данные из очереди могли устареть
         const fr = sc.normTrack(await sc.api(`/tracks/${info.sc_id}`));
         for (const k of ['album', 'policy', 'auth', 'transcodings', 'uploader']) info[k] = (Array.isArray(fr[k]) ? fr[k].length : fr[k]) ? fr[k] : info[k];
@@ -239,11 +240,11 @@ export class Library {
     const tag = info.sc_id || String(Math.floor(Date.now() / 1000));
     const base = `${MUSIC}/${stem} [${tag}]`;
     const part = base + '.part';
-    job.stage = 'Скачиваю';
+    job.stage = T('Скачиваю');
     job.progress = 0;
     let ext;
     try {
-      if (!(info.transcodings && info.transcodings.length) && !info.sc_id) throw new sc.SCError('нет данных о потоке');
+      if (!(info.transcodings && info.transcodings.length) && !info.sc_id) throw new sc.SCError(T('нет данных о потоке'));
       // теги пишутся в сам файл: ID3 у mp3, iTunes-теги у m4a
       ext = await sc.download(info, part, { title, artist, album: info.album || '', cover: coverBig }, (f) => { job.progress = f; }, () => job.cancelled());
     } catch (e) {
@@ -270,16 +271,16 @@ export class Library {
     }
     if (playlistId !== null) this.db.playlistAdd(playlistId, tid, pos);
     if (this.settings.get('auto_lyrics', true) && !dupe) {
-      job.stage = 'Ищу текст';
+      job.stage = T('Ищу текст');
       job.progress = null;
       try {
         const res = await this.findLyrics(tid, false);
-        job.stage = { synced: 'Готово, текст найден', plain: 'Готово, текст без таймингов' }[res.kind] || 'Готово, текста нет';
+        job.stage = { synced: T('Готово, текст найден'), plain: T('Готово, текст без таймингов') }[res.kind] || T('Готово, текста нет');
       } catch (e) {
         if (!(e instanceof lyrics.LyricsError)) throw e;
-        job.stage = 'Готово, текст не найден (нет связи с LRCLIB)';
+        job.stage = T('Готово, текст не найден (нет связи с LRCLIB)');
       }
-    } else job.stage = 'Готово';
+    } else job.stage = T('Готово');
     return tid;
   }
 

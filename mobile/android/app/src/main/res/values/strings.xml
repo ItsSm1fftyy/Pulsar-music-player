@@ -4,4 +4,10 @@
     <string name="title_activity_main">Pulsar</string>
     <string name="package_name">app.pulsar.player</string>
     <string name="custom_url_scheme">app.pulsar.player</string>
+    <string name="channel_name">Playback</string>
+    <string name="channel_desc">Current track and playback controls</string>
+    <string name="act_prev">Previous</string>
+    <string name="act_pause">Pause</string>
+    <string name="act_play">Play</string>
+    <string name="act_next">Next</string>
 </resources>

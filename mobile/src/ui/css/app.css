@@ -841,3 +841,7 @@ html[data-low="1"] body[data-cover="vinyl"] .np-cover { animation: none; }
 #settings .s-row.stack > .s-btns { justify-content: flex-start; }
 #settings .s-inrow .field { width: auto; max-width: none; flex: 1 1 auto; }
 #settings .s-inrow .field input { width: 100%; }
+
+/* выбор языка в настройках */
+.s-row select { background: color-mix(in srgb, var(--fg) 8%, transparent); border: 0; border-radius: .7rem; padding: .55rem .9rem; outline: 0; min-width: 12rem; cursor: pointer; }
+.s-row select option { background: var(--surface); color: var(--fg); }

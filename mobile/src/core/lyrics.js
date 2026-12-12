@@ -9,6 +9,7 @@
 import { P, NetError } from './platform.js';
 import { config } from './config.js';
 import { ratio as seqRatio } from './difflib.js';
+import { T } from '../i18n/index.js';
 
 export class LyricsError extends Error {
   constructor(msg) { super(msg); this.expected = true; }
@@ -118,11 +119,11 @@ async function get(path, params) {
   try {
     r = await P.http.request({ url, headers: { 'User-Agent': config.UA_LRC, Accept: 'application/json' }, type: 'text', timeout: 15000 });
   } catch (e) {
-    if (e instanceof NetError) throw new LyricsError(`Нет связи с LRCLIB: ${e.message}`);
+    if (e instanceof NetError) throw new LyricsError(T('Нет связи с LRCLIB: {0}', e.message));
     throw e;
   }
   if (r.status === 400 || r.status === 404) return null;
-  if (r.status >= 400) throw new LyricsError(`LRCLIB ответил ошибкой ${r.status}`);
+  if (r.status >= 400) throw new LyricsError(T('LRCLIB ответил ошибкой {0}', r.status));
   try { return JSON.parse(r.data); } catch (e) { return null; }
 }
 
@@ -334,14 +335,14 @@ function unquote(s) { try { return decodeURIComponent(s); } catch (e) { return s
 // из настроек. Поэтому через неё нельзя заставить плеер обратиться к другому серверу.
 export function parseLink(text) {
   let s = strip(strip((text || '').trim(), '"\'<>'), ' \t\n\r');
-  if (!s) throw new LinkError('Вставьте ссылку на текст из LRCLIB');
+  if (!s) throw new LinkError(T('Вставьте ссылку на текст из LRCLIB'));
   const m = /^#?(\d{1,12})$/.exec(s);
   if (m) return { kind: 'id', id: Number(m[1]) };
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) s = 'https://' + s;
   let u;
-  try { u = new URL(s); } catch (e) { throw new LinkError('Не получилось разобрать ссылку'); }
+  try { u = new URL(s); } catch (e) { throw new LinkError(T('Не получилось разобрать ссылку')); }
   const scheme = u.protocol.replace(':', '').toLowerCase();
-  if (!['http', 'https'].includes(scheme) || !allowedHost(u.hostname)) throw new LinkError('Это не ссылка на LRCLIB (lrclib.net)');
+  if (!['http', 'https'].includes(scheme) || !allowedHost(u.hostname)) throw new LinkError(T('Это не ссылка на LRCLIB (lrclib.net)'));
   const segs = u.pathname.split('/').filter(Boolean).map(unquote);
   const query = {};
   for (const [k, v] of u.searchParams) if (!(k in query) && v.trim()) query[k] = v.trim();
@@ -351,16 +352,16 @@ export function parseLink(text) {
   if (segs[0] === 'api' && segs[1] === 'get') {
     if (segs.length > 2 && digits(segs[2])) return { kind: 'id', id: Number(segs[2]) };
     if (params.track_name && params.artist_name) { const p = { ...params }; delete p.q; return { kind: 'get', params: p }; }
-    throw new LinkError('В ссылке /api/get нужны track_name и artist_name');
+    throw new LinkError(T('В ссылке /api/get нужны track_name и artist_name'));
   }
   if ((segs[0] === 'api' && segs[1] === 'search') || segs[0] === 'search') {
     if (segs[0] === 'search' && segs.length > 1 && !('q' in params)) params.q = segs.slice(1).join(' ').slice(0, 200);
     if (Object.keys(params).length) return { kind: 'search', params };
-    throw new LinkError('В ссылке поиска нет запроса');
+    throw new LinkError(T('В ссылке поиска нет запроса'));
   }
   if ('q' in params) return { kind: 'search', params: { q: params.q } };
   if (segs.length && digits(segs[segs.length - 1])) return { kind: 'id', id: Number(segs[segs.length - 1]) };  // страница записи
-  throw new LinkError('Не получилось найти в ссылке номер записи или поисковый запрос');
+  throw new LinkError(T('Не получилось найти в ссылке номер записи или поисковый запрос'));
 }
 
 // Загружает текст по ссылке LRCLIB.
@@ -371,13 +372,13 @@ export async function fromLink(text, title = '', artist = '', duration = 0) {
   if (spec.kind === 'search') {
     const found = await get('/api/search', spec.params);
     const recs = (Array.isArray(found) ? found : []).filter(hasText);
-    if (!recs.length) throw new LinkError('По этой ссылке в LRCLIB ничего не нашлось');
+    if (!recs.length) throw new LinkError(T('По этой ссылке в LRCLIB ничего не нашлось'));
     return { mode: 'list', items: describe(recs, context(title, artist, duration, '')).slice(0, 20) };
   }
   const r = spec.kind === 'id' ? await get(`/api/get/${spec.id}`, {}) : await get('/api/get', spec.params);
-  if (!r || typeof r !== 'object' || !r.id) throw new LinkError('Такой записи в LRCLIB нет');
-  if (r.instrumental) throw new LinkError('Это инструментал: в записи нет слов');
-  if (!hasText(r)) throw new LinkError('В этой записи нет текста');
+  if (!r || typeof r !== 'object' || !r.id) throw new LinkError(T('Такой записи в LRCLIB нет'));
+  if (r.instrumental) throw new LinkError(T('Это инструментал: в записи нет слов'));
+  if (!hasText(r)) throw new LinkError(T('В этой записи нет текста'));
   return { mode: 'one', res: result(r) };
 }
 

@@ -1,6 +1,7 @@
 // Общее состояние интерфейса.
 import { get, patch } from './api.js';
 import { bus } from './util.js';
+import { T } from '../../i18n/index.js';
 
 export const S = {
   tracks: [], byId: new Map(), playlists: [], settings: {}, rev: 0,
@@ -27,4 +28,4 @@ export function updateTrack(id, fields, remote = true) {
   bus.emit('track-updated', t);
 }
 
-export const artistOf = (t) => t.artist || 'Неизвестный исполнитель';
+export const artistOf = (t) => t.artist || T('Неизвестный исполнитель');
