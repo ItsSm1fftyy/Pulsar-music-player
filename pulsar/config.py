@@ -9,6 +9,8 @@ MUSIC = os.path.join(DATA, "music")
 COVERS = os.path.join(DATA, "covers")
 LYRICS = os.path.join(DATA, "lyrics")
 TMP = os.path.join(DATA, "tmp")
+PREVIEW = os.path.join(DATA, "preview")   # треки, которые слушали без скачивания (кэш)
+CLIPS = os.path.join(DATA, "clips")       # клипы для фона экрана «Сейчас играет»
 WEB = os.path.join(ROOT, "web")
 DB_PATH = os.path.join(DATA, "library.db")
 SETTINGS_PATH = os.path.join(DATA, "settings.json")
@@ -22,7 +24,7 @@ NETEASE_BASE = os.environ.get("PULSAR_NETEASE", "https://music.163.com").rstrip(
 OVH_BASE = os.environ.get("PULSAR_OVH", "https://api.lyrics.ovh").rstrip("/")
 
 DEFAULT_PORT = int(os.environ.get("PULSAR_PORT", "47600"))
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/124.0 Safari/537.36")
@@ -37,7 +39,7 @@ MIME = {
 
 
 def ensure_dirs():
-    for d in (DATA, MUSIC, COVERS, LYRICS, TMP):
+    for d in (DATA, MUSIC, COVERS, LYRICS, TMP, PREVIEW, CLIPS):
         os.makedirs(d, exist_ok=True)
 
 

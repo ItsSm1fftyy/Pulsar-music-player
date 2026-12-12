@@ -4,10 +4,12 @@ import { S, updateTrack, artistOf } from './store.js';
 import { bus, toast, clamp, debounce } from './util.js';
 import { current, isLow } from './theme.js';
 import * as fx from './audiofx.js';
+import * as remote from './remote.js';
+import { t as T } from './i18n.js';
 
 export const audio = new Audio();
 audio.preload = 'metadata';
-export const P = { orig: [], queue: [], i: -1, shuffle: false, repeat: 'off', errors: 0, counted: false, resumeAt: 0, vol: 0.8 };
+export const P = { orig: [], queue: [], i: -1, shuffle: false, repeat: 'off', errors: 0, counted: false, resumeAt: 0, vol: 0.8, wave: false, fade: 1 };
 
 // Громкость на слух логарифмическая, а audio.volume линейный. Куб делает нижнюю половину ползунка по-настоящему тихой:
 // 50% ползунка это 12% амплитуды (−18 дБ), 25% это 1,6% (−36 дБ).
@@ -20,7 +22,7 @@ export function level() {
   return perTrack() && t && t.vol != null ? clamp(Number(t.vol), 0, 1) : P.vol;
 }
 export const trackHasVolume = () => !!(S.cur && S.cur.vol != null);
-fx.init(audio, () => gain(level()));  // громкость идёт через аудиограф, как только он построен
+fx.init(audio, () => gain(level()) * P.fade);  // громкость идёт через аудиограф, как только он построен; fade — плавная пауза
 
 try {
   const s = JSON.parse(localStorage.getItem('pulsar.player') || '{}');
@@ -40,6 +42,13 @@ function saveSession(force) {
 
 export const track = () => (P.i >= 0 ? S.byId.get(P.queue[P.i]) || null : null);
 export const isPlaying = () => !audio.paused && !audio.ended;
+// Длительность для полосы и времени. Пока трек без скачивания ещё грузится, браузер может считать длину
+// по уже пришедшему куску; тогда берём длительность из данных SoundCloud.
+export function durationNow() {
+  const d = audio.duration, t = S.cur;
+  if (t && t.remote && t.duration > 0 && (!isFinite(d) || d < t.duration - 2)) return t.duration;
+  return isFinite(d) ? d : 0;
+}
 
 // Перемешивание без повторов: каждый трек ровно один раз (повторы в самом списке убираются).
 // avoid: недавно сыгранные треки не ставим в начало нового круга, чтобы не было «тот же трек дважды подряд».
@@ -64,9 +73,31 @@ function load(id, autoplay = true, startAt = 0) {
   if (autoplay) audio.play().catch(() => {});
   bus.emit('track', t);
   setMediaSession(t);
+  if (P.wave && P.i >= P.queue.length - 3) extendWave();
 }
 
-export function play(id, list) {
+// ---- «Моя волна»: бесконечная очередь из новых треков, следующая порция подгружается заранее
+let extending = null;
+function extendWave() {
+  if (extending) return;
+  extending = remote.moreWave(P.queue, current().waveBatch || 20).then((ts) => {
+    if (!P.wave || !ts.length) return;
+    const ids = ts.map((t) => t.id);
+    P.queue.push(...ids); P.orig.push(...ids); bus.emit('queue');
+  }).catch(() => {}).finally(() => { extending = null; });
+}
+export async function playWave() {
+  let list = remote.WAVE.list.filter((t) => !remote.isHeard(t));
+  if (!list.length) list = await remote.loadWave(true, current().waveBatch || 20);
+  if (!list.length) { toast(remote.WAVE.error || T('Не удалось подобрать новую музыку: нет связи с SoundCloud'), 'err'); return false; }
+  const ids = list.map((t) => t.id);
+  P.shuffle = false; saveSettings(); bus.emit('state');
+  play(ids[0], ids, { wave: true });
+  return true;
+}
+
+export function play(id, list, opts = {}) {
+  if (list) P.wave = !!opts.wave;
   if (list) { P.orig = uniq(list); P.queue = P.shuffle ? [id, ...shuffled(P.orig.filter((x) => x !== id))] : P.orig.slice(); }
   else if (!P.queue.includes(id)) { P.orig.push(id); P.queue.push(id); }
   P.i = P.queue.indexOf(id);
@@ -81,7 +112,21 @@ export function toggle() {
     if (S.tracks.length) play(S.tracks[0].id, S.tracks.map((t) => t.id));
     return;
   }
-  if (audio.paused) audio.play().catch(() => {}); else audio.pause();
+  if (audio.paused) { if (fading()) fadeTo(1); audio.play().catch(() => {}); } else if (fading()) fadeTo(0, () => audio.pause()); else audio.pause();
+}
+
+// Плавная пауза: громкость уходит в ноль за четверть секунды, потом пауза; при запуске так же нарастает
+const fading = () => !!current().fadePause && !document.hidden && !isLow();
+let fadeTimer = 0;
+function fadeTo(target, done) {
+  clearInterval(fadeTimer);
+  if (target > 0 && audio.paused) { P.fade = 0; fx.applyVolume(); }
+  const start = P.fade, t0 = performance.now(), dur = 260;
+  fadeTimer = setInterval(() => {
+    const k = Math.min(1, (performance.now() - t0) / dur);
+    P.fade = start + (target - start) * k; fx.applyVolume();
+    if (k >= 1) { clearInterval(fadeTimer); if (done) done(); if (target === 0) { P.fade = 1; setTimeout(() => fx.applyVolume(), 30); } }
+  }, 16);
 }
 
 export function next(auto = false) {
@@ -94,6 +139,7 @@ export function next(auto = false) {
       if (P.shuffle) P.queue = shuffled(P.orig, P.queue.slice(-Math.max(1, Math.floor(P.orig.length / 3))).reverse());
       n = 0;
     }
+    else if (!P.wave && current().waveAuto && S.tracks.length) { playWave().then((ok) => { if (!ok) { audio.pause(); bus.emit('state'); } }); return; }
     else { audio.pause(); audio.currentTime = 0; bus.emit('state'); return; }
   }
   P.i = n; load(P.queue[n]); bus.emit('queue'); saveSession(true);
@@ -106,7 +152,7 @@ export function prev() {
 }
 
 export function jump(i) { if (i >= 0 && i < P.queue.length) { P.i = i; load(P.queue[i]); bus.emit('queue'); saveSession(true); } }
-export function seek(t) { if (isFinite(audio.duration)) { audio.currentTime = clamp(t, 0, audio.duration); bus.emit('frame', audio.currentTime, audio.duration); } }
+export function seek(t) { const d = durationNow(); if (d > 0) { audio.currentTime = clamp(t, 0, d); bus.emit('frame', audio.currentTime, d); } }
 const saveTrackVol = debounce((id, v) => updateTrack(id, { vol: v }), 400);
 export function setVolume(v) {
   v = clamp(v, 0, 1);
@@ -183,7 +229,8 @@ audio.addEventListener('ended', () => next(true));
 audio.addEventListener('timeupdate', () => {
   if (document.hidden || !running) bus.emit('frame', audio.currentTime, audio.duration);
   const t = track();
-  if (t && !P.counted && audio.currentTime > Math.min(30, (audio.duration || 60) / 2)) { P.counted = true; updateTrack(t.id, { played: true, plays: t.plays + 1 }); }
+  if (t && !P.counted && audio.currentTime > Math.min(30, (audio.duration || 60) / 2)) { P.counted = true; if (!t.remote) updateTrack(t.id, { played: true, plays: t.plays + 1 }); }
+  if (t && t.remote && audio.currentTime > 3) remote.markHeard(t);  // прослушанное больше не попадёт в волну
   saveSession(false);
 });
 audio.addEventListener('loadedmetadata', () => {
@@ -197,7 +244,7 @@ audio.addEventListener('playing', () => { P.errors = 0; });
 audio.addEventListener('error', () => {
   const t = track();
   P.errors += 1;
-  toast(t ? `Не удалось воспроизвести «${t.title}». Возможно, файл удалён или повреждён.` : 'Ошибка воспроизведения', 'err');
+  toast(t ? (t.remote ? T('«{title}» не играет: SoundCloud не отдал поток', { title: t.title }) : T('Не удалось воспроизвести «{title}». Возможно, файл удалён или повреждён.', { title: t.title })) : T('Ошибка воспроизведения'), 'err');
   if (P.errors < Math.min(5, P.queue.length) && P.queue.length > 1) setTimeout(() => next(true), 700);
 });
 audio.addEventListener('seeked', updatePosition);
@@ -212,7 +259,12 @@ function startLoop() {
   running = true;
   const step = (now) => {
     if (audio.paused || document.hidden) { running = false; return; }
-    const gap = 1000 / (isLow() ? 30 : 60);
+    // 60 кадров нужны только экрану «Сейчас играет» (текст по словам, визуализатор). На главном экране кадр
+    // двигает полосу перемотки на пару пикселей в секунду и прогресс островка: хватает 8 кадров.
+    const np = document.body.classList.contains('np-open');
+    // в караоке 60 кадров только с визуализатором (его частота в настройках), тексту по словам хватает 30
+    const c = current(), viz = c.viz !== 'off' && !isLow();
+    const gap = 1000 / (np ? (viz ? (c.vizFps || 60) : 30) : 8);
     if (now - lastFrame >= gap - 2) { lastFrame = now; bus.emit('frame', audio.currentTime, audio.duration); }
     requestAnimationFrame(step);
   };
@@ -225,7 +277,7 @@ function setMediaSession(t) {
   if (!('mediaSession' in navigator)) return;
   navigator.mediaSession.metadata = new MediaMetadata({
     title: t.title, artist: artistOf(t), album: t.album || '',
-    artwork: t.cover ? [{ src: location.origin + coverUrl(t), sizes: '500x500' }] : [],
+    artwork: t.cover ? [{ src: t.remote ? coverUrl(t) : location.origin + coverUrl(t), sizes: '500x500' }] : [],
   });
 }
 function updatePosition() {

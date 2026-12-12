@@ -12,7 +12,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import config
+from . import config, i18n
 
 
 class SCError(Exception):
@@ -148,7 +148,7 @@ def norm_track(t):
     user = t.get("user") or {}
     pm = t.get("publisher_metadata") or {}
     uploader = user.get("username") or ""
-    raw_title = (t.get("title") or "").strip() or "Без названия"
+    raw_title = (t.get("title") or "").strip() or i18n.tr("Без названия")
     artist, title = _split_title(raw_title, uploader, pm.get("artist") or "")
     tcs = []
     for tc in ((t.get("media") or {}).get("transcodings") or []):
@@ -272,12 +272,12 @@ def expand(url):
         res = {"kind": "track", "title": obj.get("title") or "", "cover": obj.get("artwork_url") or ""}
     elif kind in ("playlist", "system-playlist"):
         tracks = hydrate(obj.get("tracks") or [])
-        res = {"kind": "playlist", "title": obj.get("title") or "Плейлист",
+        res = {"kind": "playlist", "title": obj.get("title") or i18n.tr("Плейлист"),
                "cover": obj.get("artwork_url") or (tracks[0].get("artwork_url") if tracks else "") or ""}
     elif kind == "user":
         ep = USER_SUB.get(sub or "tracks")
         tracks = hydrate(_paged("/users/%s/%s" % (obj["id"], ep)))
-        label = {"tracks": "треки", "likes": "понравившиеся", "toptracks": "популярное", "reposts": "репосты"}[ep]
+        label = i18n.tr({"tracks": "треки", "likes": "понравившиеся", "toptracks": "популярное", "reposts": "репосты"}[ep])
         res = {"kind": "user", "title": "%s: %s" % (obj.get("username") or "SoundCloud", label),
                "cover": obj.get("avatar_url") or ""}
     else:
@@ -375,3 +375,45 @@ def _copy_hls(url, out, progress, cancelled):
         out.write(fetch_bytes(s, limit=20_000_000))
         if progress:
             progress(min(0.99, (i + 1) / len(segs)))
+
+
+# ---------------------------------------------------------------- открытие новой музыки
+def related(sc_id, limit=20):
+    """Похожие треки, как в блоке «Related tracks» на сайте."""
+    d = api("/tracks/%s/related" % sc_id, limit=limit)
+    return [norm_track(t) for t in d.get("collection") or [] if _is_track(t)]
+
+
+def _small(url):
+    return (url or "").replace("-large.", "-t200x200.")
+
+
+def norm_user(u):
+    return {"id": str(u.get("id")), "name": u.get("username") or u.get("full_name") or "SoundCloud",
+            "avatar": _small(u.get("avatar_url")), "followers": u.get("followers_count") or 0,
+            "tracks": u.get("track_count") or 0, "url": u.get("permalink_url") or "", "city": u.get("city") or ""}
+
+
+def search_users(q, limit=12):
+    d = api("/search/users", q=q, limit=limit)
+    return [norm_user(u) for u in d.get("collection") or [] if isinstance(u, dict) and u.get("id") is not None]
+
+
+def user(uid):
+    return norm_user(api("/users/%s" % uid))
+
+
+def user_tracks(uid, kind="toptracks", limit=50):
+    """Треки исполнителя: популярные (toptracks) или все по дате (tracks)."""
+    d = api("/users/%s/%s" % (uid, kind), limit=limit, linked_partitioning=1)
+    out = []
+    for it in d.get("collection") or []:
+        t = it if isinstance(it, dict) and it.get("kind", "track") == "track" else (it.get("track") if isinstance(it, dict) else None)
+        if _is_track(t):
+            out.append(norm_track(t))
+    return out
+
+
+def streamable(n):
+    """Есть ли у трека поток, который Pulsar умеет проиграть (mp3 целиком или кусками)."""
+    return bool(_plan(n.get("transcodings") or [])) and n.get("policy") not in ("SNIP", "BLOCK")

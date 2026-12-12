@@ -4,6 +4,7 @@ import threading
 import time
 import traceback
 
+from . import i18n
 from .sc import Cancelled
 
 
@@ -26,8 +27,10 @@ class Job:
         return self.cancel_ev.is_set()
 
     def view(self):
-        return {"id": self.id, "kind": self.kind, "title": self.title, "state": self.state,
-                "progress": self.progress, "stage": self.stage, "error": self.error,
+        # подписи переводятся при показе: на языке окна, даже если задача началась до смены языка
+        return {"id": self.id, "kind": self.kind, "title": i18n.tr_msg(self.title), "state": self.state,
+                "progress": self.progress, "stage": i18n.tr_msg(self.stage), "error": i18n.tr_msg(self.error),
+                "dupe": bool(self.meta.get("dupe")),
                 "playlist": self.meta.get("playlist"), "sc_id": self.meta.get("sc_id"),
                 "track": self.result if isinstance(self.result, int) else None}
 

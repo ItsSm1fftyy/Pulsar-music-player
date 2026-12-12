@@ -3,14 +3,16 @@ import json
 import mimetypes
 import os
 import re
+import site
 import subprocess
 import sys
 import threading
+import time
 import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import config, core, db as dbmod, jobs as jobsmod, launcher, lyrics, sc, tags, ytdlp
+from . import clips, config, core, discover, db as dbmod, i18n, jobs as jobsmod, launcher, lyrics, sc, tags, ytdlp
 
 mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("font/woff", ".woff")
@@ -45,6 +47,7 @@ class Pulsar:
         self.jobs = jobsmod.Jobs(lambda: max(1, min(4, int(self.settings.get("concurrency", 2) or 2))))
         self.lib = core.Library(self.db, self.settings, self.jobs)
         self.lib.cleanup_leftovers()
+        migrate_backgrounds()
         self.port = 0
 
     def rev(self):
@@ -126,6 +129,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def dispatch(self, method, head=False):
         self.head = head
+        i18n.set_lang(self.headers.get("X-Pulsar-Lang"))  # язык окна: на нём ошибки и подписи загрузок
         self.body_left = int(self.headers.get("Content-Length") or 0)
         try:
             if not self.guard(method):
@@ -188,7 +192,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_bytes(code, body, "application/json; charset=utf-8", {"Cache-Control": "no-store"})
 
     def fail(self, code, msg):
-        self.json({"error": msg}, code)
+        self.json({"error": i18n.tr_msg(msg)}, code)
 
     def send_file(self, path, ctype, cache="no-cache"):
         size = os.path.getsize(path)
@@ -377,51 +381,132 @@ def cover_put(h, tid):
     h.json({"ok": True})
 
 
-# ---------------------------------------------------------------- свой фон (картинка или GIF)
-BG_TYPES = {b"GIF8": ("gif", "image/gif"), b"\x89PNG": ("png", "image/png"), b"RIFF": ("webp", "image/webp")}
+# ---------------------------------------------------------------- галерея обоев: все загруженные фото и GIF хранятся
+# в data/wallpapers/<вид>-<номер>.<расширение>; вид (photo или gif) определяется по самому файлу.
+BG_MIME = {"gif": "image/gif", "png": "image/png", "webp": "image/webp", "jpg": "image/jpeg"}
+WP_ID = re.compile(r"(photo|gif)-[a-z0-9]{1,24}")
 
 
-def _bg_path():
-    for ext in ("gif", "png", "jpg", "webp"):
-        p = os.path.join(config.DATA, "background." + ext)
-        if os.path.isfile(p):
-            return p, ext
+def _wp_dir():
+    d = os.path.join(config.DATA, "wallpapers")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def _wp_sniff(data):
+    head = data[:4]
+    if head == b"GIF8":
+        return "gif", "gif"
+    if head == b"\x89PNG":
+        return "png", "photo"
+    if head[:3] == b"\xff\xd8\xff":
+        return "jpg", "photo"
+    if head == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp", "gif" if b"ANIM" in data[12:4096] else "photo"
     return None, None
 
 
-@route("GET", r"/api/background")
-def bg_get(h):
-    p, ext = _bg_path()
-    if not p:
-        raise ApiError("Фон не загружен", 404)
-    h.send_file(p, {"gif": "image/gif", "png": "image/png", "webp": "image/webp"}.get(ext, "image/jpeg"), "no-cache")
+def _wp_items():
+    out = []
+    for name in os.listdir(_wp_dir()):
+        stem, _, ext = name.rpartition(".")
+        if WP_ID.fullmatch(stem) and ext in BG_MIME:
+            full = os.path.join(_wp_dir(), name)
+            out.append({"id": stem, "kind": stem.split("-")[0], "ext": ext, "size": os.path.getsize(full), "ts": int(os.path.getmtime(full)),
+                        "thumb": os.path.isfile(os.path.join(_wp_dir(), "thumbs", stem + ".jpg"))})
+    def when(x):  # время загрузки зашито в номер (миллисекунды), у перенесённых из старых версий его нет
+        tail = x["id"].split("-", 1)[1]
+        return int(tail[:-4], 16) if tail != "legacy" and len(tail) > 4 else x["ts"] * 1000
+    out.sort(key=when, reverse=True)
+    return out
 
 
-@route("PUT", r"/api/background")
-def bg_put(h):
+def _wp_path(wid):
+    if not WP_ID.fullmatch(wid or ""):
+        raise ApiError("Нет таких обоев", 404)
+    for ext in BG_MIME:
+        p = os.path.join(_wp_dir(), "%s.%s" % (wid, ext))
+        if os.path.isfile(p):
+            return p, ext
+    raise ApiError("Нет таких обоев", 404)
+
+
+def migrate_backgrounds():
+    """Фон прежних версий (одно место или места «фото» и «GIF») переезжает в галерею."""
+    for name in ("background-photo", "background-gif", "background"):
+        for ext in BG_MIME:
+            old = os.path.join(config.DATA, "%s.%s" % (name, ext))
+            if not os.path.isfile(old):
+                continue
+            kind = "gif" if (name.endswith("gif") or (name == "background" and ext == "gif")) else "photo"
+            new = os.path.join(_wp_dir(), "%s-legacy.%s" % (kind, ext))
+            if os.path.exists(new):
+                continue
+            try:
+                os.replace(old, new)
+            except OSError:
+                pass
+
+
+@route("GET", r"/api/wallpapers")
+def wp_list(h):
+    h.json({"items": _wp_items()})
+
+
+@route("PUT", r"/api/wallpapers")
+def wp_add(h):
     data = h.read_body(40_000_000)
-    head = data[:4]
-    if head in BG_TYPES:
-        ext = BG_TYPES[head][0]
-        if ext == "webp" and data[8:12] != b"WEBP":
-            raise ApiError("Нужна картинка: GIF, PNG, JPG или WebP")
-    elif head[:3] == b"\xff\xd8\xff":
-        ext = "jpg"
-    else:
+    ext, kind = _wp_sniff(data)
+    if not ext:
         raise ApiError("Нужна картинка: GIF, PNG, JPG или WebP")
-    old, _ = _bg_path()
-    if old:
-        os.remove(old)
-    with open(os.path.join(config.DATA, "background." + ext), "wb") as f:
+    wid = "%s-%x%s" % (kind, int(time.time() * 1000), os.urandom(2).hex())
+    with open(os.path.join(_wp_dir(), "%s.%s" % (wid, ext)), "wb") as f:
         f.write(data)
-    h.json({"ok": True, "type": ext, "size": len(data)})
+    h.json({"id": wid, "kind": kind, "ext": ext, "size": len(data)})
 
 
-@route("DELETE", r"/api/background")
-def bg_delete(h):
-    p, _ = _bg_path()
-    if p:
-        os.remove(p)
+@route("GET", r"/api/wallpapers/([a-z0-9-]+)")
+def wp_get(h, wid):
+    p, ext = _wp_path(wid)
+    h.send_file(p, BG_MIME[ext], "public, max-age=31536000, immutable")
+
+
+@route("DELETE", r"/api/wallpapers/([a-z0-9-]+)")
+def wp_del(h, wid):
+    p, _ = _wp_path(wid)
+    os.remove(p)
+    try:
+        os.remove(_thumb_path(wid))
+    except OSError:
+        pass
+    h.json({"ok": True})
+
+
+# миниатюры для галереи: маленький JPEG первого кадра (его делает интерфейс). Без них большой GIF в галерее
+# раскодировался бы целиком, кадр за кадром, и занимал бы десятки мегабайт памяти.
+def _thumb_path(wid):
+    d = os.path.join(_wp_dir(), "thumbs")
+    os.makedirs(d, exist_ok=True)
+    return os.path.join(d, wid + ".jpg")
+
+
+@route("GET", r"/api/wallpapers/([a-z0-9-]+)/thumb")
+def wp_thumb(h, wid):
+    _wp_path(wid)
+    p = _thumb_path(wid)
+    if not os.path.isfile(p):
+        raise ApiError("Миниатюры ещё нет", 404)
+    h.send_file(p, "image/jpeg", "no-cache")
+
+
+@route("PUT", r"/api/wallpapers/([a-z0-9-]+)/thumb")
+def wp_thumb_put(h, wid):
+    _wp_path(wid)
+    data = h.read_body(600_000)
+    if data[:3] != b"\xff\xd8\xff":
+        raise ApiError("Нужен JPEG")
+    with open(_thumb_path(wid), "wb") as f:
+        f.write(data)
     h.json({"ok": True})
 
 
@@ -608,7 +693,7 @@ def sc_add(h):
     url = d.get("url") or ""
     if not sc_id and not url:
         raise ApiError("Не указан трек")
-    info = {"sc_id": sc_id, "title": d.get("title") or "Без названия", "artist": d.get("artist") or "",
+    info = {"sc_id": sc_id, "title": d.get("title") or i18n.tr("Без названия"), "artist": d.get("artist") or "",
             "album": "", "duration": float(d.get("duration") or 0), "cover_url": d.get("cover") or "",
             "url": url, "policy": "SNIP" if d.get("snip") else "", "auth": "", "transcodings": []}
     if d.get("cover"):
@@ -642,6 +727,143 @@ def sc_import(h):
     h.json({"job": job.id})
 
 
+@route("GET", r"/api/sc/stream/(\d+)")
+def sc_stream(h, sc_id):
+    discover.stream(h, sc_id)
+
+
+@route("GET", r"/api/sc/users")
+def sc_users(h):
+    q = (h.q.get("q") or "").strip()
+    if not q:
+        raise ApiError("Пустой запрос")
+    h.json({"results": sc.search_users(q, max(1, min(30, int(h.q.get("limit", 12)))))})
+
+
+@route("GET", r"/api/sc/user/(\d+)")
+def sc_user(h, uid):
+    kind = "tracks" if h.q.get("kind") == "tracks" else "toptracks"
+    u = sc.user(uid)
+    rows = sc.user_tracks(uid, kind)
+    if not rows and kind == "toptracks":
+        rows = sc.user_tracks(uid, "tracks")
+    h.json({"user": u, "tracks": discover.tracks_view(APP.db, rows)})
+
+
+@route("GET", r"/api/wave")
+def wave(h):
+    n = max(1, min(40, int(h.q.get("n", 20))))
+    h.json({"tracks": discover.wave(APP.db, n)})
+
+
+@route("POST", r"/api/wave/heard")
+def wave_heard(h):
+    d = h.json_body()
+    sc_id = str(d.get("sc_id") or "")
+    if not sc_id.isdigit():
+        raise ApiError("Не указан трек")
+    discover.mark(APP.db, sc_id, d.get("artist") or "", -1 if d.get("dislike") else 0)
+    h.json({"ok": True})
+
+
+@route("POST", r"/api/wave/reset")
+def wave_reset(h):
+    d = h.json_body()
+    n = APP.db.one("SELECT COUNT(*) AS n FROM heard WHERE verdict %s 0" % ("<" if d.get("dislikes") else "="))["n"]
+    APP.db.x("DELETE FROM heard WHERE verdict %s 0" % ("<" if d.get("dislikes") else "="))
+    h.json({"cleared": n})
+
+
+# ---------------------------------------------------------------- текст для трека, которого нет в библиотеке
+_LY_CACHE = {}
+
+
+@route("GET", r"/api/lyrics/lookup")
+def lyrics_lookup(h):
+    title = (h.q.get("title") or "").strip()
+    if not title:
+        raise ApiError("Нет названия")
+    artist = (h.q.get("artist") or "").strip()
+    dur = float(h.q.get("duration") or 0)
+    key = (title.lower(), artist.lower(), round(dur))
+    if key not in _LY_CACHE:
+        res = lyrics.find(title, artist, "", dur, more=bool(APP.settings.get("lyrics_more", True)))
+        scale = lyrics.auto_scale(title, dur, res.get("duration")) if res["kind"] in ("synced", "plain") else 1
+        _LY_CACHE[key] = {"kind": res["kind"], "text": res.get("text") or "", "match": res.get("match") or "",
+                          "rec_dur": res.get("duration") or 0, "scale": scale}
+        while len(_LY_CACHE) > 40:
+            _LY_CACHE.pop(next(iter(_LY_CACHE)))
+    h.json(_LY_CACHE[key])
+
+
+# ---------------------------------------------------------------- клипы
+@route("GET", r"/api/clip/(\d+)/info")
+def clip_info(h, tid):
+    _track_or_404(tid)
+    d = clips.info(tid)
+    d["ytdlp"] = ytdlp.available()
+    busy = [j for j in APP.jobs.items.values() if j.kind == "clip" and j.meta.get("track") == int(tid) and j.state in ("queued", "running")]
+    if busy:
+        d["state"] = "busy"
+    h.json(d)
+
+
+@route("GET", r"/api/clip/(\d+)")
+def clip_get(h, tid):
+    p = clips.video_path(tid)
+    if not p:
+        raise ApiError("Клипа нет", 404)
+    h.send_file(p, "video/webm" if p.endswith(".webm") else "video/mp4", "no-cache")
+
+
+@route("POST", r"/api/clip/(\d+)/find")
+def clip_find(h, tid):
+    tr = _track_or_404(tid)
+    d = h.json_body()
+    if not ytdlp.available():
+        raise ApiError("Для клипов нужен yt-dlp. Его можно установить в «Настройки → Сейчас играет»", 409)
+    for j in APP.jobs.items.values():
+        if j.kind == "clip" and j.meta.get("track") == tr["id"] and j.state in ("queued", "running"):
+            return h.json({"job": j.id})
+    q = str(d.get("quality") or APP.settings.get("clipQuality") or "480")
+    nxt = bool(d.get("next"))
+    job = APP.jobs.add("clip", "Клип: %s" % tr["title"], lambda job: clips.find(job, tr, q, nxt), track=tr["id"])
+    h.json({"job": job.id})
+
+
+@route("DELETE", r"/api/clip/(\d+)")
+def clip_delete(h, tid):
+    _track_or_404(tid)
+    clips.remove(tid, mark_none=h.q.get("forget") != "1")
+    h.json({"ok": True})
+
+
+@route("POST", r"/api/ytdlp/install")
+def ytdlp_install(h):
+    if ytdlp.available():
+        return h.json({"ok": True, "already": True})
+
+    def run(job):
+        job.stage = "Устанавливаю yt-dlp"
+        job.progress = None
+        kw = {"creationflags": 0x08000000} if os.name == "nt" else {}
+        r = subprocess.run([sys.executable, "-m", "pip", "install", "--user", "-U", "yt-dlp"],
+                           capture_output=True, text=True, timeout=600, **kw)
+        if r.returncode != 0:
+            raise ValueError("pip: " + ((r.stderr or r.stdout).strip().splitlines() or ["ошибка"])[-1])
+        try:
+            site.addsitedir(site.getusersitepackages())
+        except Exception:  # noqa: BLE001
+            pass
+        import importlib
+        importlib.invalidate_caches()
+        if not ytdlp.available():
+            raise ValueError("yt-dlp установлен, но не найден. Перезапустите Pulsar")
+        job.stage = "yt-dlp установлен"
+    job = APP.jobs.add("install", "Установка yt-dlp", run)
+    h.json({"job": job.id})
+
+
 # ================================================================ плейлисты
 def _pl_or_404(pid):
     r = APP.db.one("SELECT * FROM playlists WHERE id=?", (int(pid),))
@@ -653,7 +875,7 @@ def _pl_or_404(pid):
 @route("POST", r"/api/playlists")
 def pl_create(h):
     d = h.json_body()
-    name = (d.get("name") or "").strip() or "Новый плейлист"
+    name = (d.get("name") or "").strip() or i18n.tr("Новый плейлист")
     pid = APP.db.add_playlist(name)
     for i, tid in enumerate(d.get("ids") or []):
         APP.db.playlist_add(pid, int(tid), i)

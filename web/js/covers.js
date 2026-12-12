@@ -3,6 +3,7 @@
 import { S } from './store.js';
 import { putBlob } from './api.js';
 import { bus } from './util.js';
+import { t as T } from './i18n.js';
 
 const failed = new Set();
 let busy = false;
@@ -11,7 +12,7 @@ function toBlob(canvas, q) { return new Promise((res) => canvas.toBlob(res, 'ima
 
 async function shrink(id) {
   const r = await fetch(`/api/cover/${id}?raw=1`);
-  if (!r.ok) throw new Error('нет обложки');
+  if (!r.ok) throw new Error(T('нет обложки'));
   const bmp = await createImageBitmap(await r.blob());
   const draw = (size, q) => {
     const c = document.createElement('canvas'); c.width = c.height = size;

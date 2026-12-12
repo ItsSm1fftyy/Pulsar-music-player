@@ -4,13 +4,14 @@ import { audio } from './player.js';
 import { bus } from './util.js';
 import { current, isLow } from './theme.js';
 import * as fx from './audiofx.js';
+import { t as T } from './i18n.js';
 
 let an = null, freq = null, wave = null, last = 0, n = 0, lastMode = '', silentSince = 0;
 let colA = '#ff5c8a', colB = '#7c5cff', spin = 0;
 const bars = () => document.getElementById('bars');
 const ring = () => document.getElementById('ring');
 const scopeCv = () => document.getElementById('scope');
-export const SCOPES = [['beam', 'Луч'], ['phosphor', 'Фосфор'], ['circle', 'Круг'], ['xy', 'XY']];
+export const SCOPES = [['beam', T('Луч')], ['phosphor', T('Фосфор')], ['circle', T('Круг')], ['xy', 'XY']];
 const note = () => document.getElementById('viz-note');
 
 function ensure() {
@@ -27,7 +28,7 @@ function paintNote() {
   const el = note(); if (!el) return;
   const st = fx.FX.state, bad = st === 'failed' || st === 'bare';
   el.hidden = !bad;
-  if (bad) el.textContent = 'Визуализатор не запустился: ' + fx.FX.error;
+  if (bad) el.textContent = T('Визуализатор не запустился: ') + fx.FX.error;
 }
 bus.on('fx-state', paintNote);
 
@@ -82,6 +83,61 @@ function drawWave(c, sens, live) {
     x ? g.lineTo(px, py) : g.moveTo(px, py);
   }
   g.stroke(); g.shadowBlur = 0;
+}
+
+// Зеркальные столбцы: растут вверх и вниз от средней линии
+function drawMirror(c, sens) {
+  const g = c.getContext('2d'), W = c.width, H = c.height, N = Math.max(24, Math.min(64, Math.floor(W / 24)));
+  g.clearRect(0, 0, W, H);
+  const gap = W / N, bw = gap * 0.5, mid = H * 0.62;
+  const grad = g.createLinearGradient(0, mid - H * 0.45, 0, mid + H * 0.3); grad.addColorStop(0, colB); grad.addColorStop(0.6, colA); grad.addColorStop(1, colB);
+  g.fillStyle = grad;
+  for (let i = 0; i < N; i++) {
+    // от центра к краям: басы в середине, верха по бокам
+    const k = Math.abs(i - (N - 1) / 2) / (N / 2), v = Math.min(1, band(Math.floor(k * N * 0.9), N) * sens * 1.2);
+    const up = Math.max(2, v * H * 0.5), dn = up * 0.55, x = i * gap + (gap - bw) / 2;
+    g.globalAlpha = 0.3 + v * 0.6;
+    g.beginPath(); if (g.roundRect) g.roundRect(x, mid - up, bw, up + dn, bw / 2); else g.rect(x, mid - up, bw, up + dn); g.fill();
+  }
+  g.globalAlpha = 1;
+}
+
+// Спектр-«холм»: гладкая залитая кривая по всем частотам
+function drawArea(c, sens) {
+  const g = c.getContext('2d'), W = c.width, H = c.height, N = 56;
+  g.clearRect(0, 0, W, H);
+  const pts = [];
+  for (let i = 0; i < N; i++) pts.push([(i / (N - 1)) * W, H - Math.min(1, band(i, N) * sens * 1.15) * H * 0.9 - 2]);
+  const path = () => {
+    g.beginPath(); g.moveTo(0, H); g.lineTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < N; i++) { const [x0, y0] = pts[i - 1], [x1, y1] = pts[i]; g.quadraticCurveTo(x0, y0, (x0 + x1) / 2, (y0 + y1) / 2); }
+    g.lineTo(W, pts[N - 1][1]); g.lineTo(W, H); g.closePath();
+  };
+  const fill = g.createLinearGradient(0, 0, 0, H); fill.addColorStop(0, colA); fill.addColorStop(1, 'transparent');
+  path(); g.globalAlpha = 0.45; g.fillStyle = fill; g.fill();
+  g.globalAlpha = 1; g.strokeStyle = colA; g.lineWidth = Math.max(2, W / 500); g.lineJoin = 'round';
+  g.beginPath(); g.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < N; i++) { const [x0, y0] = pts[i - 1], [x1, y1] = pts[i]; g.quadraticCurveTo(x0, y0, (x0 + x1) / 2, (y0 + y1) / 2); }
+  g.stroke();
+}
+
+// Точечная матрица, как индикатор уровня на старом усилителе
+const peaks = new Float32Array(96);
+function drawDots(c, sens) {
+  const g = c.getContext('2d'), W = c.width, H = c.height, N = Math.max(20, Math.min(48, Math.floor(W / 26))), M = 14;
+  g.clearRect(0, 0, W, H);
+  const cw = W / N, ch = (H * 0.92) / M, r = Math.max(1.5, Math.min(cw, ch) * 0.3);
+  for (let i = 0; i < N; i++) {
+    const v = Math.min(1, band(i, N) * sens * 1.15), on = Math.round(v * M);
+    peaks[i] = Math.max(on, peaks[i] - 0.25);
+    for (let j = 0; j < M; j++) {
+      const lit = j < on, pk = Math.round(peaks[i]) - 1 === j;
+      if (!lit && !pk) { g.globalAlpha = 0.08; g.fillStyle = colA; }
+      else { g.globalAlpha = pk && !lit ? 0.9 : 0.35 + (j / M) * 0.65; g.fillStyle = j > M * 0.66 ? colB : colA; }
+      g.beginPath(); g.arc(i * cw + cw / 2, H - (j + 0.5) * ch, r, 0, 6.2832); g.fill();
+    }
+  }
+  g.globalAlpha = 1;
 }
 
 function drawRing(c, sens, dt) {
@@ -247,7 +303,9 @@ document.addEventListener('click', (e) => { if (e.target.closest && e.target.clo
 let level = 0, fading = 0;
 
 function render() {
-  const s = current(), mode = s.viz;
+  const s = current();
+  // кольцо рисуется вокруг обложки; в видах с карточками обложки нет — вместо кольца столбцы
+  const mode = s.viz === 'ring' && s.npLayout !== 'classic' ? 'bars' : s.viz;
   if (mode === 'off' || isLow()) return false;
   const np = document.getElementById('np');
   if (!np || !np.classList.contains('open')) return false;
@@ -269,7 +327,7 @@ function render() {
     let sum = 0; for (let k = 0; k < freq.length; k += 4) sum += freq[k];
     if (sum > 0 || audio.muted || audio.currentTime < 6) { silentSince = 0; if (fx.FX.state === 'ready') note().hidden = true; }
     else if (!silentSince) silentSince = now;
-    else if (now - silentSince > 5000 && note()) { note().hidden = false; note().textContent = 'Визуализатор не получает звук от браузера (состояние аудио: ' + (fx.FX.ctx ? fx.FX.ctx.state : 'нет') + ').'; }
+    else if (now - silentSince > 5000 && note()) { note().hidden = false; note().textContent = T('Визуализатор не получает звук от браузера (состояние аудио: ') + (fx.FX.ctx ? fx.FX.ctx.state : T('нет')) + ').'; }
   } else silentSince = 0;
   const b = bars(), r = ring();
   const key = mode === 'scope' ? 'scope:' + s.scopeStyle : mode;
@@ -277,6 +335,9 @@ function render() {
   if (mode === 'scope') { if (scopeData(s.scopeStyle, live)) drawScope(s.scopeStyle, sens); }
   else if (mode === 'ring') drawRing(r, sens, live ? dt : 0);
   else if (mode === 'wave') drawWave(b, sens, live);
+  else if (mode === 'mirror') drawMirror(b, sens);
+  else if (mode === 'area') drawArea(b, sens);
+  else if (mode === 'dots') drawDots(b, sens);
   else drawBars(b, sens);
   return live || level > 0;
 }

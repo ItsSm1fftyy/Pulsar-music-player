@@ -1,4 +1,5 @@
 // Мелкие помощники: DOM, иконки, время, всплывающие сообщения, события.
+import { t as T, plural } from './i18n.js';
 export const $ = (s, r = document) => r.querySelector(s);
 export const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
@@ -8,7 +9,7 @@ export function h(tag, props, ...kids) {
     if (v == null || v === false) continue;
     if (k === 'class') el.className = v;
     else if (k === 'html') el.innerHTML = v;
-    else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
+    else if (k === 'style' && typeof v === 'object') for (const [sk, sv] of Object.entries(v)) sk.startsWith('--') ? el.style.setProperty(sk, sv) : (el.style[sk] = sv);
     else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
     else if (k === 'dataset') Object.assign(el.dataset, v);
     else el.setAttribute(k, v === true ? '' : v);
@@ -54,6 +55,57 @@ const P = {
   chevron: '<path d="M9.5 6l6 6-6 6"/>',
   speed: '<path d="M4.5 17a8 8 0 1115 0"/><path d="M12 17l4-5"/><circle cx="12" cy="17" r="1"/>',
   swap: '<path d="M7 7h11M15 4l3 3-3 3M17 17H6M9 14l-3 3 3 3"/>',
+  vinyl: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="5.6" opacity=".5"/><circle cx="12" cy="12" r="1.7"/>',
+  square: '<rect x="5" y="5" width="14" height="14" rx=".8"/>', squircle: '<rect x="5" y="5" width="14" height="14" rx="4.6"/>',
+  drop: '<path d="M12 3.5s-6 6.6-6 10.6a6 6 0 0012 0C18 10.1 12 3.5 12 3.5z"/>',
+  sparkle: '<path d="M12 3.5l1.9 5.6 5.6 1.9-5.6 1.9L12 18.5l-1.9-5.6L4.5 11l5.6-1.9z"/>',
+  type: '<path d="M5 7.5V5h14v2.5M12 5v14M9 19h6"/>', zoom: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+  corner: '<path d="M5 19v-7a7 7 0 017-7h7"/>',
+  rows: '<rect x="4" y="4.5" width="16" height="5" rx="1.5"/><rect x="4" y="12" width="16" height="5" rx="1.5"/><path d="M6 20.5h12" opacity=".5"/>',
+  grain: '<path d="M6 6h.01M12 6h.01M18 6h.01M9 10h.01M15 10h.01M6 14h.01M12 14h.01M18 14h.01M9 18h.01M15 18h.01"/>',
+  shapes: '<circle cx="8" cy="8" r="3.5"/><rect x="13" y="13" width="7" height="7" rx="1.6"/><path d="M16 3.8l3.8 6.4h-7.6z"/><path d="M5 15.5l3 4.5 3-4.5z"/>',
+  blur: '<circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="6.3" opacity=".55"/><circle cx="12" cy="12" r="9.3" opacity=".25"/>',
+  glass: '<rect x="3.5" y="5" width="17" height="14" rx="4.5"/><path d="M7.5 10.5l3.5-3.5M7.5 14.5l7.5-7.5" opacity=".6"/>',
+  layers: '<path d="M12 4l8.5 4.5L12 13 3.5 8.5z"/><path d="M3.5 12.5L12 17l8.5-4.5M3.5 16.5L12 21l8.5-4.5" opacity=".55"/>',
+  image: '<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="M4 17l5-4.5 4 3.5 3-2.5 4 3.5"/>',
+  film: '<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M3.5 9.5h17M3.5 14.5h17M8 5v4.5M12 5v4.5M16 5v4.5M8 14.5V19M12 14.5V19M16 14.5V19"/>',
+  sphere: '<circle cx="12" cy="12" r="8.5"/><ellipse cx="12" cy="12" rx="8.5" ry="3.4"/><ellipse cx="12" cy="12" rx="3.4" ry="8.5"/>',
+  dotwave: '<path d="M3 13h.01M6 10.5h.01M9 9h.01M12 9.5h.01M15 11.5h.01M18 13.5h.01M21 12.5h.01M4.5 17.5h.01M7.5 15.5h.01M10.5 14.5h.01M13.5 15h.01M16.5 16.5h.01M19.5 17.5h.01"/>',
+  aurora: '<path d="M3 15c3-6 6-8 9-6s6 0 9-4"/><path d="M3 19c3-4 6-5 9-3.5s6 0 9-3" opacity=".5"/>',
+  gradient: '<rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M4.5 14.5l10-10M7 19.5L19.5 7M12 20l8-8" opacity=".5"/>',
+  cursor: '<path d="M6 4l12.5 7-5.6 1.6L10.2 18z"/>',
+  clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  island: '<rect x="4" y="8.5" width="16" height="7" rx="3.5"/><circle cx="16.5" cy="12" r="1.2"/>',
+  tap: '<path d="M9.5 11.5V6a1.5 1.5 0 013 0v5M12.5 10V9a1.5 1.5 0 013 0v2M15.5 11a1.5 1.5 0 013 0v4a5 5 0 01-5 5h-1a5 5 0 01-4.2-2.3L6 14.3a1.5 1.5 0 012.4-1.8l1.1 1.5"/>',
+  download: '<path d="M12 4v11M8 11l4 4 4-4M5 19.5h14"/>',
+  thumbdown: '<path d="M7.5 13.5V4.5H5.2a1 1 0 00-1 1v7a1 1 0 001 1zM7.5 13.5l3.3 6a2 2 0 002.2-2.4l-.6-3.1h5.4a2 2 0 002-2.3l-1-6a2 2 0 00-2-1.7H7.5"/>',
+  user: '<circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20a7.5 7.5 0 0115 0"/>',
+  radio: '<circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 000 7M15.5 8.5a5 5 0 010 7M5.6 5.6a9 9 0 000 12.8M18.4 5.6a9 9 0 010 12.8"/>',
+  alignl: '<path d="M4 6h16M4 10h10M4 14h16M4 18h10"/>', alignc: '<path d="M4 6h16M7 10h10M4 14h16M7 18h10"/>',
+  target: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>',
+  headphones: '<path d="M4 17v-4a8 8 0 0116 0v4"/><rect x="3.5" y="14" width="4" height="6" rx="1.5"/><rect x="16.5" y="14" width="4" height="6" rx="1.5"/>',
+  scope: '<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M5.5 12h3l2-4 3 8 2-4h3"/>',
+  off: '<circle cx="12" cy="12" r="8.5"/><path d="M6 18L18 6"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
+  player: '<rect x="3" y="13.5" width="18" height="6.5" rx="3"/><path d="M7 16.75h5" /><path d="M5 4.5h14M5 8.5h9" opacity=".5"/>',
+  seekbar: '<path d="M3 12h18" opacity=".35"/><path d="M3 12h10"/><circle cx="13" cy="12" r="2.3"/>',
+  globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.5 5.4 3.5 8.5s-1 5.9-3.5 8.5c-2.5-2.6-3.5-5.4-3.5-8.5s1-5.9 3.5-8.5z"/>',
+  eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
+  leaf: '<path d="M5 19c0-8 5-13 14-14-1 9-6 14-14 14zM5 19l7-7"/>',
+  chip: '<rect x="6.5" y="6.5" width="11" height="11" rx="2"/><path d="M9.5 3.5v3M14.5 3.5v3M9.5 17.5v3M14.5 17.5v3M3.5 9.5h3M3.5 14.5h3M17.5 9.5h3M17.5 14.5h3"/>',
+  info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/>',
+  power: '<path d="M12 3.5v8M7 6.5a7.5 7.5 0 1010 0"/>',
+  calendar: '<rect x="4" y="5.5" width="16" height="14" rx="2.5"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/>',
+  line: '<rect x="3" y="8" width="18" height="8" rx="4"/><path d="M7 12h7"/>',
+  alignr: '<path d="M4 6h16M10 10h10M4 14h16M10 18h10"/>',
+  expand: '<path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/>',
+  hd: '<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M7.5 9.5v5M7.5 12h3M10.5 9.5v5M13.5 9.5h1.6a2.5 2.5 0 010 5h-1.6z"/>',
+  fade: '<path d="M4 18c4 0 5-12 8-12s4 12 8 12"/>',
+  hash: '<path d="M9 4l-2 16M17 4l-2 16M4.5 9h16M3.5 15h16"/>',
+  wifi: '<path d="M12 18.5h.01M9 15.2a4.5 4.5 0 016 0M6 12a8.5 8.5 0 0112 0M3 8.8a12.7 12.7 0 0118 0"/>',
+  battery: '<rect x="2.5" y="7" width="17" height="10" rx="2.5"/><path d="M22 10.5v3M5.5 10v4M8.5 10v4M11.5 10v4"/>',
+  mirror: '<path d="M5 9v6M9 6v12M13 8v8M17 5v14M21 10v4" /><path d="M2 12h20" opacity=".35"/>',
+  area: '<path d="M3 19c3-1 3-9 6-9s3 5 6 5 3-8 6-10v14z"/>',
   list: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>', bolt: '<path d="M13 3L5 13.5h6L10 21l8-10.5h-6z"/>',
 };
 export function icon(name, cls = '') {
@@ -70,18 +122,14 @@ export function fmtTime(s) {
 }
 export function fmtTotal(sec) {
   const m = Math.round(sec / 60);
-  if (m < 60) return `${m} мин`;
-  return `${Math.floor(m / 60)} ч ${m % 60} мин`;
+  if (m < 60) return T('{m} мин', { m });
+  return T('{h} ч {m} мин', { h: Math.floor(m / 60), m: m % 60 });
 }
-export function plural(n, one, few, many) {
-  const a = Math.abs(n) % 100, b = a % 10;
-  if (a > 10 && a < 20) return many;
-  if (b > 1 && b < 5) return few;
-  return b === 1 ? one : many;
-}
+// число и слово в нужной форме: plural(5, 'трек', 'трека', 'треков') — на выбранном языке
+export { plural };
 export function fmtCount(n) {
-  if (n >= 1e6) return (n / 1e6).toFixed(1).replace('.0', '') + ' млн';
-  if (n >= 1e3) return Math.round(n / 1e3) + ' тыс.';
+  if (n >= 1e6) return (n / 1e6).toFixed(1).replace('.0', '') + T(' млн');
+  if (n >= 1e3) return Math.round(n / 1e3) + T(' тыс.');
   return String(n);
 }
 export const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
@@ -109,4 +157,18 @@ export function initials(t) {
 export function hashColor(id) {
   const hue = (Math.abs(Number(id) || 0) * 137.5) % 360;
   return `linear-gradient(135deg, hsl(${hue} 62% 46%), hsl(${(hue + 48) % 360} 66% 36%))`;
+}
+
+// Свой фон. Анимированный GIF в режиме экономии заменяется первым кадром: браузер не перерисовывает его постоянно.
+const stillCache = new Map();
+export async function stillFrame(url) {
+  if (stillCache.has(url)) return stillCache.get(url);
+  const img = new Image(); img.src = url;
+  await img.decode();
+  const k = Math.min(1, 1920 / Math.max(img.naturalWidth, img.naturalHeight));
+  const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  const still = await new Promise((r) => c.toBlob((b) => r(URL.createObjectURL(b)), 'image/jpeg', 0.88));
+  stillCache.set(url, still);
+  return still;
 }

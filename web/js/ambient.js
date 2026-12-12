@@ -41,6 +41,8 @@ export function init() {
 function loop(now) {
   requestAnimationFrame(loop);
   // под открытым экраном «Сейчас играет» фон виден только сквозь сильное размытие: там хватает и 3 кадров
+  const bg = document.body.dataset.bg;
+  if (bg !== 'aurora' && bg !== 'gradient') { if (cv.width !== 1) { sig = ''; cv.width = cv.height = 1; } return; }  // фон без пятен: холст не нужен
   const fps = document.body.classList.contains('np-open') ? FPS_COVERED : FPS;
   if (now - last < 1000 / fps - 2) return;
   last = now;
