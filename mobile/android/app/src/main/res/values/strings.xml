@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Pulsar</string>
+    <string name="title_activity_main">Pulsar</string>
+    <string name="package_name">app.pulsar.player</string>
+    <string name="custom_url_scheme">app.pulsar.player</string>
+</resources>

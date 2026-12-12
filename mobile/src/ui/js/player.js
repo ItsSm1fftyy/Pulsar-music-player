@@ -1,0 +1,241 @@
+// Воспроизведение, очередь, Media Session.
+import { audioUrl, coverUrl } from './api.js';
+import { S, updateTrack, artistOf } from './store.js';
+import { bus, toast, clamp, debounce } from './util.js';
+import { current, isLow } from './theme.js';
+import * as fx from './audiofx.js';
+
+export const audio = new Audio();
+audio.preload = 'metadata';
+export const P = { orig: [], queue: [], i: -1, shuffle: false, repeat: 'off', errors: 0, counted: false, resumeAt: 0, vol: 0.8 };
+
+// Громкость на слух логарифмическая, а audio.volume линейный. Куб делает нижнюю половину ползунка по-настоящему тихой:
+// 50% ползунка это 12% амплитуды (−18 дБ), 25% это 1,6% (−36 дБ).
+const gain = (p) => Math.pow(clamp(p, 0, 1), 3);
+// Громкость: общая (P.vol) или своя у трека (t.vol), если включён режим «громкость у каждого трека».
+// Своя громкость трека хранится и тогда, когда режим выключен: при включении она снова действует.
+const perTrack = () => !!current().volPerTrack;
+export function level() {
+  const t = S.cur;
+  return perTrack() && t && t.vol != null ? clamp(Number(t.vol), 0, 1) : P.vol;
+}
+export const trackHasVolume = () => !!(S.cur && S.cur.vol != null);
+fx.init(audio, () => gain(level()));  // громкость идёт через аудиограф, как только он построен
+
+try {
+  const s = JSON.parse(localStorage.getItem('pulsar.player') || '{}');
+  P.vol = s.vp != null ? clamp(s.vp, 0, 1) : s.vol != null ? Math.cbrt(clamp(s.vol, 0, 1)) : 0.8;  // старое линейное значение переводим в новую шкалу
+  audio.volume = gain(P.vol); audio.muted = !!s.muted;
+  P.shuffle = !!s.shuffle; P.repeat = s.repeat || 'off';
+} catch (e) { /* первый запуск */ }
+
+const saveSettings = () => { try { localStorage.setItem('pulsar.player', JSON.stringify({ vp: P.vol, muted: audio.muted, shuffle: P.shuffle, repeat: P.repeat })); } catch (e) { /* */ } };
+let lastSession = 0;
+function saveSession(force) {
+  const now = Date.now();
+  if (!force && now - lastSession < 4000) return;
+  lastSession = now;
+  try { localStorage.setItem('pulsar.session', JSON.stringify({ orig: P.orig, queue: P.queue, i: P.i, t: audio.currentTime })); } catch (e) { /* */ }
+}
+
+export const track = () => (P.i >= 0 ? S.byId.get(P.queue[P.i]) || null : null);
+export const isPlaying = () => !audio.paused && !audio.ended;
+
+// Перемешивание без повторов: каждый трек ровно один раз (повторы в самом списке убираются).
+// avoid: недавно сыгранные треки не ставим в начало нового круга, чтобы не было «тот же трек дважды подряд».
+function shuffled(arr, avoid = []) {
+  const a = [...new Set(arr)];
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  const recent = new Set(avoid.slice(0, Math.floor(a.length / 2)));  // недавние уходят в конец круга, остальной порядок случайный
+  return recent.size ? [...a.filter((x) => !recent.has(x)), ...a.filter((x) => recent.has(x))] : a;
+}
+const uniq = (arr) => [...new Set(arr)];
+// для проверок: каким будет следующий круг перемешивания (без запуска треков)
+export const __nextRound = () => shuffled(P.orig, P.queue.slice(-Math.max(1, Math.floor(P.orig.length / 3))).reverse());
+
+function load(id, autoplay = true, startAt = 0) {
+  const t = S.byId.get(id);
+  if (!t) return next(true);
+  S.cur = t;
+  P.counted = false; P.resumeAt = startAt;
+  audio.src = audioUrl(id);
+  fx.setTrack(t);  // скорость, тон и реверберация этого трека (у остальных всё как обычно)
+  fx.applyVolume(); bus.emit('volume');  // у трека может быть своя громкость
+  if (autoplay) audio.play().catch(() => {});
+  bus.emit('track', t);
+  setMediaSession(t);
+}
+
+export function play(id, list) {
+  if (list) { P.orig = uniq(list); P.queue = P.shuffle ? [id, ...shuffled(P.orig.filter((x) => x !== id))] : P.orig.slice(); }
+  else if (!P.queue.includes(id)) { P.orig.push(id); P.queue.push(id); }
+  P.i = P.queue.indexOf(id);
+  P.errors = 0;
+  load(id);
+  bus.emit('queue');
+  saveSession(true);
+}
+
+export function toggle() {
+  if (P.i < 0) {
+    if (S.tracks.length) play(S.tracks[0].id, S.tracks.map((t) => t.id));
+    return;
+  }
+  if (audio.paused) audio.play().catch(() => {}); else audio.pause();
+}
+
+export function next(auto = false) {
+  if (!P.queue.length) return;
+  if (auto && P.repeat === 'one') { audio.currentTime = 0; audio.play().catch(() => {}); return; }
+  let n = P.i + 1;
+  if (n >= P.queue.length) {
+    if (P.repeat === 'all' || !auto) {
+      // новый круг перемешивания: последние сыгранные треки не попадают в его начало
+      if (P.shuffle) P.queue = shuffled(P.orig, P.queue.slice(-Math.max(1, Math.floor(P.orig.length / 3))).reverse());
+      n = 0;
+    }
+    else { audio.pause(); audio.currentTime = 0; bus.emit('state'); return; }
+  }
+  P.i = n; load(P.queue[n]); bus.emit('queue'); saveSession(true);
+}
+
+export function prev() {
+  if (!P.queue.length) return;
+  if (audio.currentTime > 3 || P.i <= 0) { audio.currentTime = 0; return; }
+  P.i -= 1; load(P.queue[P.i]); bus.emit('queue'); saveSession(true);
+}
+
+export function jump(i) { if (i >= 0 && i < P.queue.length) { P.i = i; load(P.queue[i]); bus.emit('queue'); saveSession(true); } }
+export function seek(t) { if (isFinite(audio.duration)) { audio.currentTime = clamp(t, 0, audio.duration); bus.emit('frame', audio.currentTime, audio.duration); } }
+const saveTrackVol = debounce((id, v) => updateTrack(id, { vol: v }), 400);
+export function setVolume(v) {
+  v = clamp(v, 0, 1);
+  const t = S.cur;
+  if (perTrack() && t) { t.vol = v; saveTrackVol(t.id, v); }  // запоминаем у трека, общая громкость не меняется
+  else { P.vol = v; saveSettings(); }
+  fx.applyVolume(); if (v > 0) audio.muted = false; bus.emit('volume');
+}
+// Вернуть треку общую громкость (своя удаляется)
+export function clearTrackVolume(t = S.cur) {
+  if (!t) return;
+  t.vol = null; updateTrack(t.id, { vol: null });
+  if (S.cur && S.cur.id === t.id) { fx.applyVolume(); bus.emit('volume'); }
+}
+// Режим поменялся в настройках: громкость пересчитывается для играющего трека
+export function volumeModeChanged() { fx.applyVolume(); bus.emit('volume'); }
+export function toggleMute() { audio.muted = !audio.muted; saveSettings(); bus.emit('volume'); }
+export function toggleShuffle() {
+  P.shuffle = !P.shuffle;
+  const cur = P.queue[P.i];
+  // уже сыгранное (и текущий трек) остаётся позади, перемешивается или возвращается к порядку только то, что впереди:
+  // иначе сыгранные треки снова попадали в очередь и повторялись
+  const played = P.i >= 0 ? P.queue.slice(0, P.i + 1) : [];
+  const rest = P.orig.filter((x) => !played.includes(x));
+  P.queue = P.shuffle ? [...played, ...shuffled(rest)] : [...played, ...rest];
+  P.i = played.length ? played.length - 1 : 0;
+  saveSettings(); bus.emit('state'); bus.emit('queue');
+}
+export function cycleRepeat() { P.repeat = { off: 'all', all: 'one', one: 'off' }[P.repeat]; saveSettings(); bus.emit('state'); }
+
+export function enqueue(id, afterCurrent = false) {
+  if (P.i < 0) return play(id, [id]);
+  if (afterCurrent) {
+    const cur = P.queue[P.i];
+    P.queue.splice(P.i + 1, 0, id);
+    const oi = P.orig.indexOf(cur); P.orig.splice(oi + 1, 0, id);
+  } else { P.queue.push(id); P.orig.push(id); }
+  bus.emit('queue');
+  saveSession(true);
+}
+export function dequeue(i) {
+  if (i === P.i) return;
+  const id = P.queue[i];
+  P.queue.splice(i, 1);
+  const oi = P.orig.indexOf(id); if (oi >= 0) P.orig.splice(oi, 1);
+  if (i < P.i) P.i -= 1;
+  bus.emit('queue');
+}
+export function forget(ids) {  // трек удалён из библиотеки
+  const set = new Set(ids), cur = P.queue[P.i];
+  P.queue = P.queue.filter((x) => !set.has(x)); P.orig = P.orig.filter((x) => !set.has(x));
+  if (set.has(cur)) { audio.pause(); audio.removeAttribute('src'); P.i = -1; S.cur = null; bus.emit('track', null); }
+  else P.i = P.queue.indexOf(cur);
+  bus.emit('queue');
+}
+
+export function restore() {
+  try {
+    const s = JSON.parse(localStorage.getItem('pulsar.session') || 'null');
+    if (!s || !s.queue || !s.queue.length) return;
+    P.orig = s.orig.filter((id) => S.byId.has(id)); P.queue = s.queue.filter((id) => S.byId.has(id));
+    const id = s.queue[s.i];
+    if (!S.byId.has(id)) return;
+    P.i = P.queue.indexOf(id);
+    load(id, false, s.t || 0);
+    bus.emit('queue');
+  } catch (e) { /* */ }
+}
+
+// ---- события аудио
+audio.addEventListener('play', () => { document.body.classList.add('playing'); document.body.classList.remove('paused'); startLoop(); bus.emit('state'); });
+audio.addEventListener('pause', () => { document.body.classList.remove('playing'); document.body.classList.add('paused'); bus.emit('state'); saveSession(true); });
+audio.addEventListener('ended', () => next(true));
+audio.addEventListener('timeupdate', () => {
+  if (document.hidden || !running) bus.emit('frame', audio.currentTime, audio.duration);
+  const t = track();
+  if (t && !P.counted && audio.currentTime > Math.min(30, (audio.duration || 60) / 2)) { P.counted = true; updateTrack(t.id, { played: true, plays: t.plays + 1 }); }
+  saveSession(false);
+});
+audio.addEventListener('loadedmetadata', () => {
+  const t = track();
+  if (P.resumeAt > 0 && P.resumeAt < audio.duration) { audio.currentTime = P.resumeAt; P.resumeAt = 0; }
+  if (t && isFinite(audio.duration) && Math.abs((t.duration || 0) - audio.duration) > 1.5) updateTrack(t.id, { duration: audio.duration });
+  bus.emit('frame', audio.currentTime, audio.duration);
+  updatePosition();
+});
+audio.addEventListener('playing', () => { P.errors = 0; });
+audio.addEventListener('error', () => {
+  const t = track();
+  P.errors += 1;
+  toast(t ? `Не удалось воспроизвести «${t.title}». Возможно, файл удалён или повреждён.` : 'Ошибка воспроизведения', 'err');
+  if (P.errors < Math.min(5, P.queue.length) && P.queue.length > 1) setTimeout(() => next(true), 700);
+});
+audio.addEventListener('seeked', updatePosition);
+audio.addEventListener('ratechange', updatePosition);
+audio.addEventListener('volumechange', () => bus.emit('volume'));
+window.addEventListener('beforeunload', () => saveSession(true));
+
+// Один цикл отрисовки на всё: полоса, текст, визуализатор. Только пока играет и окно видно.
+let running = false, lastFrame = 0;
+function startLoop() {
+  if (running) return;
+  running = true;
+  const step = (now) => {
+    if (audio.paused || document.hidden) { running = false; return; }
+    const gap = 1000 / (isLow() ? 30 : 60);
+    if (now - lastFrame >= gap - 2) { lastFrame = now; bus.emit('frame', audio.currentTime, audio.duration); }
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !audio.paused) startLoop(); });
+
+// ---- Media Session: медиаклавиши и плашка ОС
+function setMediaSession(t) {
+  if (!('mediaSession' in navigator)) return;
+  navigator.mediaSession.metadata = new MediaMetadata({
+    title: t.title, artist: artistOf(t), album: t.album || '',
+    artwork: t.cover ? [{ src: new URL(coverUrl(t), location.href).href, sizes: '500x500' }] : [],
+  });
+}
+function updatePosition() {
+  if (!('mediaSession' in navigator) || !isFinite(audio.duration)) return;
+  try { navigator.mediaSession.setPositionState({ duration: audio.duration, position: audio.currentTime, playbackRate: audio.playbackRate || 1 }); } catch (e) { /* */ }
+}
+if ('mediaSession' in navigator) {
+  const ms = navigator.mediaSession;
+  const set = (a, f) => { try { ms.setActionHandler(a, f); } catch (e) { /* */ } };
+  set('play', () => audio.play()); set('pause', () => audio.pause());
+  set('previoustrack', () => prev()); set('nexttrack', () => next());
+  set('seekto', (d) => seek(d.seekTime)); set('seekbackward', () => seek(audio.currentTime - 10)); set('seekforward', () => seek(audio.currentTime + 10));
+}

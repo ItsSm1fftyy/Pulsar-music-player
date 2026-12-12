@@ -1,0 +1,315 @@
+/* ============ Pulsar на телефоне ============
+   Подключается после app.css и меняет раскладку под узкий сенсорный экран:
+   разделы — вкладками внизу, над ними мини-плеер; «Сейчас играет» на весь экран, а нижняя панель
+   при этом становится пультом; меню, очередь, эквалайзер и загрузки выезжают снизу.
+   Цвета и шрифты те же, что на компьютере: вся настройка вида продолжает работать. */
+
+/* элементы телефонной раскладки на широком экране не показываются */
+#m-tabs, #np-label, .m-brand { display: none; }
+
+/* ---------------- касания ---------------- */
+@media (hover: none) {
+  * { -webkit-tap-highlight-color: transparent; }
+  /* полосы прокрутки на телефоне не нужны: список и так тянется пальцем */
+  * { scrollbar-width: none; }
+  ::-webkit-scrollbar { display: none; }
+  /* то, что на компьютере появлялось при наведении, на телефоне видно всегда */
+  .row .more, .mini .more, .q-item .x { opacity: 1; }
+  input[type=range]::-webkit-slider-thumb { transform: scale(1); }
+  /* отклик на нажатие вместо подсветки при наведении */
+  .row:active, .sc-row:active, .q-item:active, .mini:active, .job:active { background: var(--hover); }
+  .icon-btn:active { background: var(--hover); }
+  .btn:active { background: color-mix(in srgb, var(--fg) 15%, transparent); }
+}
+
+/* ---------------- снизу выезжающие панели (меню из ui.js получает класс sheet на телефоне) ---------------- */
+.menu-scrim, #m-scrim { position: fixed; inset: 0; background: rgb(0 0 0 / .5); animation: fadeIn calc(.2s * var(--speed)) ease; }
+.menu-scrim { z-index: 89; }
+#m-scrim { z-index: 45; display: none; }
+body.m-sheet #m-scrim { display: block; }
+.menu.sheet { left: 0; right: 0; top: auto; bottom: 0; min-width: 0; max-height: 80vh; overflow-y: auto; overscroll-behavior: contain;
+  padding: 1.1rem .5rem calc(env(safe-area-inset-bottom, 0px) + .6rem); border-radius: 1.5rem 1.5rem 0 0; border-width: 1px 0 0;
+  background: color-mix(in srgb, var(--surface) 97%, var(--bg)); backdrop-filter: none; -webkit-backdrop-filter: none;
+  box-shadow: 0 -1rem 3rem -1rem rgb(0 0 0 / .6); transform-origin: bottom center; animation: sheetIn calc(.34s * var(--speed)) var(--ease); }
+.menu.sheet::before {
+  content: ""; position: absolute; left: 50%; top: .45rem; translate: -50% 0; width: 2.4rem; height: 4px; border-radius: 4px; background: color-mix(in srgb, var(--fg) 22%, transparent); }
+.menu.sheet button { min-height: 3.1rem; gap: 1rem; padding: .6rem 1rem; font-size: 1rem; border-radius: .9rem; }
+.menu.sheet button svg { width: 1.35rem; height: 1.35rem; color: var(--dim); }
+.menu.sheet button.danger svg { color: currentColor; }
+.menu.sheet .sub { padding: .7rem 1rem .3rem; font-size: .82rem; }
+.menu.sheet hr { margin: .35rem .5rem; }
+@keyframes sheetIn { from { transform: translateY(100%); } }
+
+@media (max-width: 760px) {
+  :root {
+    --sa-t: env(safe-area-inset-top, 0px); --sa-b: env(safe-area-inset-bottom, 0px);
+    --tabs-h: calc(4.1rem + var(--sa-b)); --mini-h: 4rem; --bar-h: var(--mini-h);
+    --deck-h: calc(16.6rem + var(--sa-b)); --row-h: 4rem;
+  }
+
+  /* ---------------- каркас: без боковой панели ---------------- */
+  #app { grid-template-columns: minmax(0, 1fr); }
+  #side { display: none; }
+  #top { gap: .4rem; padding: calc(var(--sa-t) + .55rem) .75rem .45rem 1rem; }
+  #menu-btn { display: none; }
+  .search { max-width: none; min-width: 0; }
+  .search input { height: 2.75rem; padding-left: 2.75rem; }
+  .search svg { left: .9rem; }
+  .top-actions { flex: none; gap: .15rem; }
+  #top-actions .btn { order: 0; width: 2.75rem; height: 2.75rem; padding: 0; background: none; }
+  #top-actions .btn svg { width: 1.45rem; height: 1.45rem; }
+  #top-actions #jobs-btn { order: 1; flex: none; width: 2.75rem; height: 2.75rem; padding: 0; justify-content: center; border-radius: 50%; color: var(--a); }
+  #top-actions #jobs-btn .ring { width: 1.4rem; height: 1.4rem; }
+  #top-actions #jobs-btn:not(.busy) { display: none; }   /* значок загрузок — только пока что-то качается */
+  #jobs-label { display: none; }
+  #top-actions #settings-btn { order: 2; width: 2.75rem; height: 2.75rem; color: var(--fg); }
+  #top-actions #settings-btn svg { width: 1.4rem; height: 1.4rem; }
+  .m-brand { display: none; margin-right: auto; padding-left: .1rem; font: 900 1.4rem/1 var(--f-display); letter-spacing: -.04em; }
+  #top:has(#search-box[hidden]) .m-brand { display: flex; }
+  .m-brand .mark { display: none; }
+
+  #view { padding: .2rem 1rem calc(var(--tabs-h) + var(--mini-h) + 1.75rem); }
+  body.m-idle #view { padding-bottom: calc(var(--tabs-h) + 1.5rem); }
+  /* открыта клавиатура: вкладки и мини-плеер прячутся, чтобы не съедать место над ней */
+  body.m-kb #m-tabs, body.m-kb:not(.np-open) #bar { display: none; }
+  body.m-kb #view { padding-bottom: 1.5rem; }
+  body.m-kb #toasts { bottom: 1rem; }
+
+  /* ---------------- вкладки внизу ---------------- */
+  #m-tabs { position: fixed; z-index: 31; left: 0; right: 0; bottom: 0; height: var(--tabs-h); padding: 0 .4rem var(--sa-b);
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+    background: color-mix(in srgb, var(--bg) 84%, transparent); backdrop-filter: blur(var(--blur)) saturate(1.3); -webkit-backdrop-filter: blur(var(--blur)) saturate(1.3);
+    border-top: 1px solid var(--line);
+    transition: transform calc(.4s * var(--speed)) var(--ease), opacity calc(.3s * var(--speed)) ease, visibility 0s; }
+  body.np-open #m-tabs { transform: translateY(100%); opacity: 0; visibility: hidden; transition-delay: 0s, 0s, .4s; }
+  html[data-low="1"] #m-tabs { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--bg); }
+  .m-tab { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .2rem; min-width: 0; color: var(--dim); font-size: .72rem; font-weight: 600; transition: color .2s; }
+  .m-tab i { display: grid; place-items: center; width: 3.6rem; height: 2rem; border-radius: 99px; transition: background calc(.3s * var(--speed)) var(--ease), transform .3s var(--spring); }
+  .m-tab svg { width: 1.45rem; height: 1.45rem; }
+  .m-tab span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .m-tab.on { color: var(--fg); }
+  .m-tab.on i { background: color-mix(in srgb, var(--fg) 13%, transparent); }
+  .m-tab.on svg { stroke-width: 2.1; }
+  .m-tab:active i { transform: scale(.9); }
+
+  /* ---------------- мини-плеер над вкладками ---------------- */
+  body:not(.np-open) #bar { left: .5rem; right: .5rem; bottom: calc(var(--tabs-h) + .4rem); height: var(--mini-h); grid-template-columns: minmax(0, 1fr) auto; gap: .4rem;
+    padding: 0 .4rem 0 .5rem; border-radius: 1.1rem; box-shadow: 0 .8rem 2rem -.8rem rgb(0 0 0 / .7); animation: miniIn calc(.4s * var(--speed)) var(--ease); }
+  body.m-idle:not(.np-open) #bar { display: none; }
+  #bar, #np { touch-action: none; }   /* вертикальные жесты обрабатывает mobile.js */
+  #bar img, #np img { -webkit-user-drag: none; user-select: none; -webkit-touch-callout: none; }   /* картинку не утаскивать пальцем */
+  body:not(.np-open) #bar .right, body:not(.np-open) #bar .seek, body:not(.np-open) #bar-fav,
+  body:not(.np-open) #b-prev, body:not(.np-open) #bar .hide-s { display: none; }
+  body:not(.np-open) .now { gap: .7rem; height: 100%; }
+  body:not(.np-open) .now .cover { width: 2.9rem; height: 2.9rem; border-radius: .6rem; }
+  body:not(.np-open) .now .txt { flex: 1; display: flex; flex-direction: column; justify-content: center; align-self: stretch; }
+  body:not(.np-open) .now .txt b { font-size: .95rem; }
+  body:not(.np-open) .now .txt span { font-size: .82rem; margin-top: .1rem; }
+  body:not(.np-open) .now .mini-ly { font-size: .82rem; height: auto; margin-top: .1rem; }
+  /* строка текста песни вместо исполнителя, когда она есть */
+  .now .txt:has(.mini-ly:not([hidden])) span { display: none; }
+  body:not(.np-open) .ctrls { gap: .1rem; }
+  body:not(.np-open) .ctrls .icon-btn { width: 2.75rem; height: 2.75rem; color: var(--fg); }
+  body:not(.np-open) .ctrls .icon-btn svg { width: 1.4rem; height: 1.4rem; }
+  body:not(.np-open) .play { width: 2.75rem; height: 2.75rem; box-shadow: 0 .35rem 1rem -.45rem var(--a); }
+  body:not(.np-open) .play svg { width: 1.15rem; height: 1.15rem; }
+  #bar::after { left: .9rem; right: .9rem; bottom: 0; height: 2px; }
+  @keyframes miniIn { from { opacity: 0; transform: translateY(1rem); } }
+
+  /* ---------------- «Сейчас играет»: экран целиком, нижняя панель — пульт ---------------- */
+  #np { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 0; padding: calc(var(--sa-t) + 3.9rem) 1.1rem var(--deck-h);
+    background: color-mix(in srgb, var(--bg) 74%, transparent); }   /* библиотека под экраном еле видна, цвет даёт фон обложки */
+  #np-close { left: .6rem; top: calc(var(--sa-t) + .55rem); width: 2.9rem; height: 2.9rem; color: var(--fg); }
+  #np-close svg { width: 1.7rem; height: 1.7rem; }
+  #np-label { position: absolute; z-index: 2; left: 4rem; right: 4rem; top: calc(var(--sa-t) + .55rem); height: 2.9rem; display: grid; place-items: center;
+    color: var(--dim); font-size: .82rem; font-weight: 600; letter-spacing: .02em; pointer-events: none; }
+  body.m-ly #np-label { display: none; }
+  #np-tools { right: .6rem; top: calc(var(--sa-t) + .55rem); height: 2.9rem; gap: .2rem; display: none; }
+  body.m-ly #np-tools { display: flex; }
+  #np-tools > .icon-btn { width: 2.6rem; height: 2.6rem; }
+  #np-tools > .icon-btn:last-child, #tempo-box { display: none; }   /* текст включает кнопка на пульте, темп — в окне подгонки */
+  #np-tools .off-offset { margin-right: .1rem; }
+  #np-tools .off-offset .tb { min-width: 2.3rem; height: 2.3rem; font-size: .85rem; }
+
+  .np-left { flex-direction: column; flex-wrap: nowrap; justify-content: center; text-align: center; gap: .9rem; }
+  .np-meta { display: none; }
+  .np-cover-wrap { width: min(100%, 52vh, 30rem, var(--wrap-fit, 100vh)); }
+  .np-cover { border-radius: 1.3rem; }
+  body[data-cover="vinyl"] .np-cover { border-radius: 50%; }
+  body[data-cover="square"] .np-cover { border-radius: 4px; }
+  .scope-wrap { flex: none; width: 100%; height: var(--scope-h); }
+  /* визуализатор скромнее, место отдано обложке */
+  body[data-viz="scope"] .np-left { --scope-h: 4.25rem; }
+  #bars { height: 13vh; }
+  /* слои: столбики спектра — под текстом песни, обложка и осциллограф — над ним */
+  .np-cover-wrap, .scope-wrap { z-index: 1; }
+  body.m-ly .np-left { display: none; }
+  .np-right { display: none; }
+  body.m-ly .np-right, body.m-ly #np.np-solo .np-right { display: flex; }
+
+  /* Обложка, а за ней фоном плывёт текст песни. Текущая строка стоит в полосе #m-ly-band под обложкой
+     (её высоту lyrics.js узнаёт из --ly-line, его ставит mobile.js). Нет текста или нет таймингов — фона нет. */
+  #m-ly-band { display: none; flex: none; width: 100%; height: 4.6rem; pointer-events: none; }
+  body.m-lyflow:not(.m-ly) #np:not(.np-solo) #m-ly-band { display: block; }
+  body:not(.m-ly) #np:not(.np-solo) .np-right { display: flex; position: absolute; z-index: 0; left: 0; right: 0;
+    top: calc(var(--sa-t) + 3.9rem); bottom: var(--deck-h); pointer-events: none; }
+  body:not(.m-ly):not(.m-lyflow) #ly-view { visibility: hidden; }
+  body:not(.m-ly) #ly-view { padding: 0 1.1rem;
+    -webkit-mask-image: linear-gradient(transparent, #000 9%, #000 90%, transparent); mask-image: linear-gradient(transparent, #000 9%, #000 90%, transparent); }
+  body:not(.m-ly) .ly { font-size: calc(1.45rem * var(--ly-size)); text-align: center; transform-origin: center; }
+  body:not(.m-ly) .ly:not(.now) { opacity: .55; }
+  /* предупреждение о тексте без таймингов — в правом верхнем углу, вместо подписи «Сейчас играет» */
+  body:not(.m-ly) #np .ly-badge { position: fixed; z-index: 3; left: auto; bottom: auto; right: .9rem; top: calc(var(--sa-t) + 1.05rem);
+    max-width: calc(100% - 5rem); padding: .4rem .85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: auto; }
+  body:not(.m-ly) #np:has(.ly-badge) #np-label { display: none; }
+  #ly-view { margin-top: 0; }
+  #ly { padding-right: 0; }
+  /* высоту заглушке lyrics.js ставит по окну текста, а оно скрыто, пока показана обложка: считаем от экрана */
+  .ly-off { height: auto !important; min-height: calc(100dvh - var(--sa-t) - 3.9rem - var(--deck-h)); padding: 1rem 0; }
+  .ly-off h3 { font-size: 1.6rem; }
+  .ly-off .btn { height: 2.9rem; }
+
+  body.np-open #bar { left: 0; right: 0; bottom: 0; height: auto; display: flex; flex-direction: column; align-items: stretch; gap: .35rem;
+    padding: .5rem 1.5rem calc(var(--sa-b) + 1rem); background: none; border: 0; border-radius: 0; box-shadow: none;
+    backdrop-filter: none; -webkit-backdrop-filter: none; animation: deckIn calc(.45s * var(--speed)) var(--ease); }
+  body.np-open #bar::after { display: none; }
+  body.np-open .now { height: 3.75rem; gap: .75rem; }
+  body.np-open .now .cover, body.np-open .now .mini-ly { display: none; }
+  body.np-open .now .txt { flex: 1; cursor: default; pointer-events: none; }
+  body.np-open .now .txt b { font: 800 1.45rem/1.2 var(--f-display); letter-spacing: -.025em; }
+  body.np-open .now .txt span { display: block; margin-top: .15rem; font-size: 1rem; }
+  body.np-open #bar-fav { display: grid; width: 2.9rem; height: 2.9rem; }
+  body.np-open #bar-fav svg { width: 1.55rem; height: 1.55rem; }
+  body.np-open #bar-fav.on { color: var(--a); }
+  body.np-open #bar-fav.on svg { fill: currentColor; }
+  body.np-open .mid { flex-direction: column-reverse; align-items: stretch; gap: .5rem; }
+  body.np-open .mid .seek { position: static; max-width: none; height: 2.25rem; font-size: .8rem; }
+  body.np-open .mid .seek span { display: block; width: 2.6rem; }
+  body.np-open .mid .seek input { height: 2rem; }
+  body.np-open .ctrls { justify-content: space-between; height: 4.75rem; }
+  body.np-open .ctrls .hide-s, body.np-open .right .hide-s { display: grid; }
+  body.np-open #b-mute, body.np-open #b-volmode, body.np-open #bar .right .vol { display: none; }   /* громкость — кнопками телефона */
+  body.np-open .ctrls .icon-btn { width: 3.25rem; height: 3.25rem; color: var(--fg); }
+  body.np-open .ctrls .icon-btn svg { width: 1.65rem; height: 1.65rem; }
+  body.np-open #b-shuffle, body.np-open #b-repeat { color: var(--dim); }
+  body.np-open #b-shuffle.on, body.np-open #b-repeat.on { color: var(--a); }
+  body.np-open #b-shuffle svg, body.np-open #b-repeat svg { width: 1.4rem; height: 1.4rem; }
+  body.np-open .play { width: 4.6rem; height: 4.6rem; }
+  body.np-open .play svg { width: 1.8rem; height: 1.8rem; }
+  body.np-open .right { justify-content: space-between; height: 3rem; padding: 0 .1rem; }
+  body.np-open .right .icon-btn { width: 2.9rem; height: 2.9rem; }
+  body.np-open .right .icon-btn svg { width: 1.4rem; height: 1.4rem; }
+  @keyframes deckIn { from { opacity: 0; transform: translateY(2rem); } }
+
+  /* ---------------- очередь, эквалайзер, скорость, пространство, загрузки — снизу ---------------- */
+  #queue, .pop, #jobs-pop { left: 0; right: 0; top: auto; bottom: 0; width: auto; max-width: none; border-radius: 1.5rem 1.5rem 0 0; border-width: 1px 0 0;
+    background: color-mix(in srgb, var(--surface) 97%, var(--bg)); backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: 0 -1rem 3rem -1rem rgb(0 0 0 / .6); }
+  #queue::before, .pop::before, #jobs-pop::before {
+    content: ""; position: absolute; left: 50%; top: .45rem; translate: -50% 0; width: 2.4rem; height: 4px; border-radius: 4px; background: color-mix(in srgb, var(--fg) 22%, transparent); }
+  #queue { z-index: 50; height: min(78vh, 44rem); padding: .9rem 0 var(--sa-b); opacity: 1; transform: translateY(105%); }
+  #queue.open { transform: none; }
+  #queue header { padding: .5rem .75rem .4rem 1.25rem; font-size: 1.3rem; }
+  #queue .q-list { padding: .2rem .5rem 1rem; }
+  .q-item { grid-template-columns: 3rem minmax(0, 1fr) 2.75rem; gap: .8rem; padding: .4rem .5rem; }
+  .q-item .cover { width: 3rem; height: 3rem; border-radius: .55rem; }
+  .q-item .t b { font-size: 1rem; } .q-item .t span { font-size: .85rem; }
+  .q-item .x { width: 2.75rem; height: 2.75rem; }
+  .pop, #fx-pop { width: auto; max-height: 85vh; padding: 1.6rem 1.25rem calc(var(--sa-b) + 1.25rem); transform-origin: bottom center; }
+  .pop.open, #jobs-pop.open { animation: sheetIn calc(.34s * var(--speed)) var(--ease); }
+  #jobs-pop { z-index: 60; max-height: 70vh; padding: .9rem 0 var(--sa-b); }
+  #jobs-pop header { padding: .5rem 1rem .5rem 1.25rem; }
+  #jobs-pop .j-list { padding: .2rem .75rem 1rem; }
+  .job { padding: .7rem .6rem; }
+
+  /* ---------------- окна и уведомления ---------------- */
+  #modal-root { padding: calc(var(--sa-t) + 1rem) .75rem calc(var(--sa-b) + 1rem); }
+  .modal, .modal.wide { width: 100%; max-height: calc(100dvh - var(--sa-t) - var(--sa-b) - 2rem); border-radius: 1.5rem; }
+  .modal h2 { padding: 1.3rem 1.3rem .25rem; font-size: 1.55rem; }
+  .modal .body { padding: .5rem 1.3rem .75rem; }
+  .modal .foot { flex-wrap: wrap; padding: .75rem 1.3rem 1.3rem; }
+  .modal .foot .btn { flex: 1 1 auto; height: 2.9rem; }
+  .field input { padding: .8rem 1rem; font-size: 1rem; }
+
+  #toasts { bottom: calc(var(--tabs-h) + var(--mini-h) + 1.1rem); width: calc(100% - 2rem); }
+  body.m-idle #toasts { bottom: calc(var(--tabs-h) + .9rem); }
+  body.np-open #toasts { bottom: calc(var(--deck-h) + .25rem); }
+  .toast { max-width: 100%; border-radius: 1rem; font-size: .92rem; line-height: 1.35; }
+
+  /* ---------------- настройки на весь экран ---------------- */
+  #settings { top: 0; left: 0; width: 100%; height: 100%; border: 0; border-radius: 0; box-shadow: none; transform: translateY(1.5rem); }
+  #settings.open { transform: none; }
+  #settings > header { padding: calc(var(--sa-t) + .7rem) .6rem .7rem 1.25rem; font-size: 1.3rem; border-bottom: 0; }
+  #settings > header .icon-btn { width: 2.9rem; height: 2.9rem; }
+  .s-nav { gap: .4rem; padding: .2rem 1rem .8rem; }
+  .s-tab { padding: .55rem .95rem; border-radius: 99px; background: color-mix(in srgb, var(--fg) 6%, transparent); }
+  .s-tab.on { background: color-mix(in srgb, var(--fg) 15%, transparent); }
+  #settings .s-body { padding: .25rem 1.25rem calc(var(--sa-b) + 2.5rem); }
+  #settings .s-row > input[type=range] { width: 100%; height: 2rem; }
+  #settings .s-row > .seg { max-width: none; }
+  .seg button { padding: .6rem .5rem; }
+  .switch { width: 3.2rem; height: 1.9rem; }
+  .switch::after { width: 1.5rem; height: 1.5rem; }
+  .switch[aria-checked="true"]::after { transform: translateX(1.3rem); }
+
+  /* ---------------- страницы ---------------- */
+  .head { gap: 1rem; padding: .7rem 0 1rem; }
+  .head h1 { font-size: 1.9rem; }
+  .head.sub { padding-top: 1.7rem; }
+  .head.sub h1 { font-size: 1.3rem; }
+  .head-cover { width: 7.5rem; height: 7.5rem; }
+  .head-actions { gap: .5rem; }
+  .head-actions .btn, .empty .btn { height: 2.85rem; }
+  .list-tools select { padding: .55rem .95rem; }
+  .vlist, #sc-out { margin: 0 -.5rem; }
+  .row { grid-template-columns: 3rem minmax(0, 1fr) 2.75rem; gap: .85rem; padding: 0 0 0 .5rem; border-radius: .9rem; }
+  .row .num, .row .alb, .row .dur, .row .fav, .row > div:not([class]) { display: none; }
+  .row .thumb { width: 3rem; height: 3rem; border-radius: .55rem; }
+  .row .t span { font-size: .85rem; margin-top: .1rem; }
+  .row .more { width: 2.75rem; height: 2.75rem; }
+
+  /* главная */
+  .home { gap: 1.6rem; padding-top: .2rem; }
+  .home-top { gap: .75rem; }
+  .hero { flex-direction: row; align-items: center; min-height: 0; padding: 1.2rem 1.1rem 1.2rem 1.3rem; gap: 1rem; }
+  .hero-txt { min-width: 0; }
+  .hero-txt h1 { font-size: 1.7rem; }
+  .hero-txt p { font-size: .86rem; line-height: 1.45; }
+  .hero-acts .btn { display: none; }   /* «По порядку» есть ниже: кнопка «Слушать» у списка */
+  .play.big { width: 3.6rem; height: 3.6rem; }
+  body:not(.m-idle) .cont { display: none; }   /* что играет, и так видно в мини-плеере */
+  .cont { padding: .8rem; gap: .85rem; }
+  .cont .cont-cover { width: 3.6rem; height: 3.6rem; }
+  .h-sec-head { margin-bottom: .7rem; }
+  .h-sec-head h2 { font-size: 1.2rem; }
+  .scroller { margin: 0 -1rem; padding: 0 1rem .3rem; gap: .85rem; scroll-snap-type: x proximity; scroll-padding: 0 1rem; }
+  .scroller > * { scroll-snap-align: start; }
+  .tile, .tile .tile-cover { width: 8rem; }
+  .tile .tile-cover { height: 8rem; }
+  .mini { padding: .45rem .5rem; margin: 0 -.5rem; }
+  .mini .mini-cover { width: 3rem; height: 3rem; }
+  .mini .more { width: 2.75rem; height: 2.75rem; }
+  .pl-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.3rem .85rem; }
+
+  /* пусто */
+  .empty { padding: 2.5rem .25rem; gap: 1rem; }
+  .empty h2 { font-size: 1.65rem; }
+  .empty p { font-size: .95rem; }
+  .empty .row-btns { flex-direction: column; align-items: stretch; width: min(100%, 20rem); }
+
+  /* SoundCloud */
+  .sc-hero { padding: .4rem 0 .6rem; }
+  .sc-hero h1 { font-size: 1.9rem; }
+  .sc-hero p { font-size: .92rem; }
+  .sc-form { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .5rem; margin-top: 1rem; }
+  .sc-form .search { grid-column: 1 / -1; min-width: 0; }
+  .sc-form .search input, .sc-form .btn { height: 3rem; }
+  .sc-form .btn { padding: 0 .8rem; }
+  .hint { display: none; }   /* подсказки про клавиши */
+  .sc-row { grid-template-columns: 3.2rem minmax(0, 1fr) 2.75rem; gap: .85rem; padding: .5rem; }
+  .sc-row .thumb { width: 3.2rem; height: 3.2rem; border-radius: .55rem; }
+  .sc-row .t span { font-size: .85rem; }
+  .add { width: 2.75rem; height: 2.75rem; }
+  .pl-card { max-width: none; padding: .85rem; gap: .9rem; }
+  .pl-card .cover { width: 4.5rem; height: 4.5rem; }
+  .pl-card h3 { font-size: 1.25rem; }
+}

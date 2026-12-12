@@ -1,0 +1,11 @@
+{
+  "appId": "app.pulsar.player",
+  "appName": "Pulsar",
+  "webDir": "www",
+  "plugins": {
+    "SystemBars": {
+      "style": "DARK",
+      "initialViewportFitValueHint": "cover"
+    }
+  }
+}

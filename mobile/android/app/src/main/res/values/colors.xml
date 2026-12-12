@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Фон окна под страницей: тёмный, как у интерфейса, чтобы при запуске и по краям не мелькал белый -->
+    <color name="pulsarBg">#0B0B0E</color>
+</resources>

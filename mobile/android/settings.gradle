@@ -1,0 +1,9 @@
+// Плагины Capacitor собираются Java 21 (jvmToolchain(21)). Если такой Java нет, Gradle скачает её сам
+// (Eclipse Temurin) в свою папку ~/.gradle/jdks. Системная Java не меняется.
+plugins {
+    id 'org.gradle.toolchains.foojay-resolver-convention' version '1.0.0'
+}
+
+include ':app'
+
+apply from: 'capacitor.settings.gradle'

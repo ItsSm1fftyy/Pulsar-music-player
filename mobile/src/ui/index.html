@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="ru" data-anim="full">
+<head>
+<meta charset="utf-8">
+<!-- viewport-fit=cover: приложение рисуется и под строкой состояния, отступы берутся из env(safe-area-inset-*) -->
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pulsar</title>
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/InterDisplay-Black.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/mobile.css">
+<script>
+  /* Применяем сохранённую тему до отрисовки, чтобы не было вспышки */
+  try {
+    const s = JSON.parse(localStorage.getItem('pulsar.settings') || '{}');
+    if (s.theme) document.documentElement.dataset.boot = s.theme;
+  } catch (e) {}
+</script>
+</head>
+<body class="paused" data-bg="aurora" data-grain="1" data-cover="rounded">
+  <div id="ambient"><i class="blob b1"></i><i class="blob b2"></i><i class="blob b3"></i><div class="cover-bg"></div><div class="bg-img"></div><div class="wash"></div></div>
+  <div id="grain"></div>
+
+  <div id="app">
+    <aside id="side">
+      <div class="brand" title="Pulsar"><span class="mark"><i></i><i></i><i></i><b></b></span><span class="brand-name">Pulsar</span></div>
+      <nav class="nav" id="nav"></nav>
+      <div class="side-foot">
+        <button id="jobs-btn" title="Загрузки"><svg class="i ring" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" opacity=".25"/><path d="M12 3.5a8.5 8.5 0 018.5 8.5"/></svg><span id="jobs-label">Загрузки</span></button>
+        <button class="icon-btn" id="settings-btn" title="Настройки (Ctrl+,)" aria-label="Настройки"></button>
+      </div>
+    </aside>
+
+    <main id="main">
+      <div id="top">
+        <button class="icon-btn" id="menu-btn" aria-label="Меню"></button>
+        <label class="search" id="search-box"><span id="search-ic"></span><input id="search" type="text" placeholder="Поиск по библиотеке" autocomplete="off" spellcheck="false"><button class="icon-btn sm clear" id="search-clear" hidden aria-label="Очистить"></button></label>
+        <div class="top-actions" id="top-actions"></div>
+      </div>
+      <div id="view"></div>
+    </main>
+  </div>
+
+  <section id="np" aria-label="Сейчас играет">
+    <button class="icon-btn" id="np-close" aria-label="Свернуть"></button>
+    <div id="np-tools"></div>
+    <div class="np-left">
+      <div class="np-cover-wrap"><canvas id="ring"></canvas><div class="np-cover cover" id="np-cover"></div></div>
+      <div class="np-meta"><h2 id="np-title"></h2><p id="np-artist"></p><a id="np-link" target="_blank" rel="noopener" hidden>Открыть на SoundCloud</a></div>
+      <div class="scope-wrap" id="scope-wrap" title="Нажмите, чтобы сменить вид"><canvas id="scope"></canvas><span class="scope-tag" id="scope-tag"></span></div>
+      <canvas id="bars"></canvas>
+      <div id="viz-note" role="status" hidden></div>
+    </div>
+    <div class="np-right"><div id="ly-view"><div id="ly"></div></div></div>
+  </section>
+
+  <footer id="bar" class="glass">
+    <div class="now">
+      <div class="cover" id="bar-cover"></div>
+      <div class="txt" id="bar-txt"><b>Ничего не играет</b><span>Выберите трек в библиотеке</span><div class="mini-ly" id="mini-ly" hidden></div></div>
+      <button class="icon-btn sm" id="bar-fav" aria-label="В избранное"></button>
+    </div>
+    <div class="mid">
+      <div class="ctrls">
+        <button class="icon-btn hide-s" id="b-shuffle" title="Перемешать (S)" aria-label="Перемешать"></button>
+        <button class="icon-btn" id="b-prev" title="Предыдущий" aria-label="Предыдущий"></button>
+        <button class="play" id="b-play" title="Пауза / играть (Пробел)" aria-label="Играть"></button>
+        <button class="icon-btn" id="b-next" title="Следующий" aria-label="Следующий"></button>
+        <button class="icon-btn hide-s" id="b-repeat" title="Повтор (R)" aria-label="Повтор"></button>
+      </div>
+      <div class="seek"><span id="t-cur">0:00</span><input type="range" id="seek" min="0" max="1000" value="0" aria-label="Перемотка"><span id="t-dur">0:00</span></div>
+    </div>
+    <div class="right">
+      <button class="icon-btn" id="b-lyrics" title="Текст песни (L)" aria-label="Текст песни"></button>
+      <button class="icon-btn hide-s" id="b-eq" title="Эквалайзер (E)" aria-label="Эквалайзер"></button>
+      <button class="icon-btn hide-s" id="b-sp" title="Пространство: 8D, эхо, широкий звук (H)" aria-label="Пространство"></button>
+      <button class="icon-btn hide-s" id="b-fx" title="Скорость трека: speed up, slowed (F)" aria-label="Скорость трека"><span id="fx-chip" hidden></span></button>
+      <button class="icon-btn hide-s" id="b-queue" title="Очередь (Q)" aria-label="Очередь"></button>
+      <button class="icon-btn hide-s" id="b-mute" aria-label="Звук"></button>
+      <button class="vol-mode hide-s" id="b-volmode" type="button" aria-label="Чья громкость: общая или трека">Все</button>
+      <div class="vol hide-s"><input type="range" id="vol" min="0" max="100" value="80" aria-label="Громкость"></div>
+    </div>
+  </footer>
+
+  <aside id="queue" class="glass"><header><span>Очередь</span><button class="icon-btn" id="q-close" aria-label="Закрыть"></button></header><div class="q-list" id="q-list"></div></aside>
+  <aside id="jobs-pop" class="glass"><header><span>Загрузки</span><span><button class="btn sm" id="jobs-clear">Очистить</button> <button class="btn sm danger" id="jobs-cancel">Отменить все</button></span></header><div class="j-list" id="j-list"></div></aside>
+  <aside id="settings" aria-label="Настройки"></aside>
+  <div id="modal-root"></div>
+  <div id="toasts" aria-live="polite"></div>
+  <div id="drop"><div id="drop-in"></div></div>
+  <input type="file" id="file-in" multiple hidden accept="audio/*,.mp3,.m4a,.aac,.flac,.ogg,.oga,.opus,.wav,.webm">
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
