@@ -17,5 +17,6 @@ const vals = Object.fromEntries(fs.readFileSync(props, 'utf8').split(/\r?\n/).fi
   .map((l) => { const i = l.indexOf('='); return [l.slice(0, i).trim(), l.slice(i + 1).trim()]; }));
 for (const k of ['storeFile', 'storePassword', 'keyAlias']) if (!vals[k]) fail('В keystore.properties не заполнено: ' + k);
 if (/(^|[^\\])\\([^\\]|$)/.test(vals.storeFile)) fail('В пути к ключу одиночные обратные косые черты \\ — Java их не поймёт. Замените их на / (например C:/Users/имя/pulsar-release.jks).');
+if (vals.storePassword === 'ВПИШИ_ПАРОЛЬ') fail('В keystore.properties вместо ВПИШИ_ПАРОЛЬ впишите свой пароль и сохраните файл.');
 const store = path.resolve(android, 'app', vals.storeFile.replace(/\\\\/g, '/'));
 if (!fs.existsSync(store)) fail('Не найден файл ключа: ' + store);
