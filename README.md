@@ -4,6 +4,8 @@
 
 *A music player for your own files and SoundCloud: one library, synced lyrics, whole-playlist import and an animated, customizable interface. Runs on Windows, macOS and Linux, plus an Android app in Ukrainian, English, German, Spanish and Russian.*
 
+> Это ветка **android**: здесь ПК-версия вместе с мобильным приложением в папке `mobile/`. Основная ветка [`main`](https://github.com/ItsSm1fftyy/Pulsar-music-player/tree/main) содержит только ПК-версию.
+
 | | ПК (Windows, macOS, Linux) | Android |
 |---|---|---|
 | Где код | корень репозитория: `pulsar/`, `web/`, `run.py` | папка [`mobile/`](mobile/README.md) |
