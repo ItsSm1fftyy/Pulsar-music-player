@@ -265,7 +265,7 @@ body.m-sheet #m-scrim { display: block; }
   .list-tools select { padding: .55rem .95rem; }
   .vlist, #sc-out { margin: 0 -.5rem; }
   .row { grid-template-columns: 3rem minmax(0, 1fr) 2.75rem; gap: .85rem; padding: 0 0 0 .5rem; border-radius: .9rem; }
-  .row .num, .row .alb, .row .dur, .row .fav, .row > div:not([class]) { display: none; }
+  .row .num, .row .alb, .row .dur, .row .fav, .row .ch { display: none; }
   .row .thumb { width: 3rem; height: 3rem; border-radius: 6px; }
   .row .t span { font-size: .85rem; margin-top: .1rem; }
   .row .more { width: 2.75rem; height: 2.75rem; }
