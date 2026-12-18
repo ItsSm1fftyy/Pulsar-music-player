@@ -25,6 +25,7 @@ import * as beat from './beat.js';
 import * as statsPage from './stats.js';
 import { modal, confirmBox, promptBox, closeMenu } from './ui.js';
 import { $, $$, h, icon, fmtTime, plural, bus, toast, debounce, initials, hashColor, stillFrame } from './util.js';
+import * as record from './record.js';
 import { t as T, DS, LANG, resolveLang, translateStatic } from './i18n.js';
 
 const AUDIO_RE = /\.(mp3|m4a|aac|flac|ogg|oga|opus|wav|webm)$/i;
@@ -208,7 +209,7 @@ function wireBar() {
   set('b-prev', 'prev'); set('b-next', 'next'); set('b-shuffle', 'shuffle'); set('b-lyrics', 'mic'); set('b-queue', 'queue'); set('b-eq', 'eq'); set('b-sp', 'orbit');
   $('#b-fx').insertAdjacentHTML('afterbegin', icon('speed'));
   set('bar-fav', 'heart'); set('bar-dl', 'download');
-  $('#bar-dl').addEventListener('click', () => { const t = S.cur; if (t && t.remote) { if (remote.libFor(t)) toast(T('Этот трек уже в библиотеке')); else remote.download(t); } }); set('np-close', 'down'); set('settings-btn', 'settings'); set('menu-btn', 'menu');
+  $('#bar-dl').addEventListener('click', () => { const t = S.cur; if (t && t.remote) { if (remote.libFor(t)) toast(T('Этот трек уже в библиотеке')); else remote.download(t); } }); set('np-close', 'down'); $('#settings-btn').innerHTML = icon('settings') + '<span class="nav-lbl">' + T('Настройки') + '</span>'; set('menu-btn', 'menu');
   set('search-ic', 'search'); set('search-clear', 'close'); set('q-close', 'close');
   $('#b-play').addEventListener('click', player.toggle);
   $('#b-prev').addEventListener('click', () => player.prev());
@@ -225,7 +226,7 @@ function wireBar() {
   $('#bar-fav').addEventListener('click', () => { const t = S.cur; if (!t) return; updateTrack(t.id, { fav: t.fav ? 0 : 1 }); renderNav(); views.refreshCurrentRow(); });
   $('#menu-btn').addEventListener('click', () => $('#side').classList.toggle('open'));
   $('#settings-btn').addEventListener('click', () => settings.openSettings());
-  $('#top-actions').append(h('button', { class: 'btn', onclick: (e) => views.addMenu(e.currentTarget), html: icon('plus') + '<span class="lbl">' + T('Добавить') + '</span>' }));
+  $('#top-actions').append(h('button', { class: 'icon-btn add-btn', type: 'button', title: T('Добавить'), 'aria-label': T('Добавить'), onclick: (e) => views.addMenu(e.currentTarget), html: icon('plus') }));
 
   const seek = $('#seek'), vol = $('#vol'), cur = $('#t-cur'), dur = $('#t-dur');
   let dragging = false, shown = -1, shownDur = -1, shownPx = -1, seekW = 0, seekAt = 0, seekT = 0;
@@ -233,6 +234,7 @@ function wireBar() {
   window.addEventListener('resize', measureSeek); requestAnimationFrame(measureSeek);
   seek.addEventListener('input', () => { dragging = true; const d = player.durationNow(); cur.textContent = fmtTime(seek.value / 1000 * d); seek.style.setProperty('--p', seek.value / 10 + '%'); });
   seek.addEventListener('change', () => { player.seek(seek.value / 1000 * player.durationNow()); dragging = false; });
+  record.mountWave($('#seek-wave'), { input: seek });
   bus.on('frame', (t) => {
     const d = player.durationNow();
     // полосу перерисовываем, только когда заливка сдвинулась хотя бы на пиксель экрана: при обычной длине трека
@@ -640,6 +642,7 @@ async function boot() {
   renderNav();
   renderRoute();
   player.restore();
+  record.init();
   wallpaper.sync(); island.sync(); clip.sync();
   if (theme.current().bgKindCheck) {  // фон прежней версии: какое место занял (фото или GIF), скажет сервер
     get('/api/wallpapers').then((d) => { const has = (k) => d.items.some((x) => x.id === k + '-legacy'); setCfg({ bgKind: has('gif') && !has('photo') ? 'gif' : 'photo', bgKindCheck: false }); }).catch(() => {});

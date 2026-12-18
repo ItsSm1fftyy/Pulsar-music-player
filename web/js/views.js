@@ -4,7 +4,7 @@ import { get, post, del, patch } from './api.js';
 import { S, refresh, updateTrack, artistOf } from './store.js';
 import * as player from './player.js';
 import { audio } from './player.js';
-import { $, h, icon, fmtTime, fmtTotal, fmtCount, plural, bus, toast, initials, hashColor } from './util.js';
+import { $, h, icon, fmtTime, fmtTotal, fmtCount, plural, bus, toast, initials, hashColor, MARK } from './util.js';
 import { menu, menuAt, modal, confirmBox, promptBox } from './ui.js';
 import { coverUrl } from './api.js';
 import { startPolling } from './jobs.js';
@@ -13,6 +13,7 @@ import * as lyrics from './lyrics.js';
 import * as lyricsver from './lyricsver.js';
 import * as fxpanel from './fxpanel.js';
 import * as browse from './browse.js';
+import { mountRecord } from './record.js';
 import * as remote from './remote.js';
 import { t as T, compare } from './i18n.js';
 const fxLabel = (f) => fxpanel.fxLabel(f);
@@ -331,54 +332,44 @@ function homeSections(all, playAll) {
   const playOne = (t) => { if (S.cur && S.cur.id === t.id) player.toggle(); else player.play(t.id, ids); };
   const wrap = h('div', { class: 'home' });
   const total = all.reduce((s, t) => s + (t.duration || 0), 0);
+  const artists = artistsOf(all), cfg = current();
 
-  // верхний ряд: «Моя волна» и «Продолжить»
-  const last = S.cur || all.slice().sort((a, b) => (b.plays || 0) - (a.plays || 0))[0] || all[0];
-  // «Моя волна» — новая музыка, похожая на библиотеку; своя библиотека вперемешку — второй кнопкой
-  const wave = h('div', { class: 'card hero' },
-    h('div', { class: 'hero-txt' }, h('h1', {}, T('Моя волна')), h('p', {}, T('Похожие треки, которых вы ещё не слышали. Играют без скачивания.'))),
-    h('div', { class: 'hero-acts' },
-      h('button', { class: 'btn', title: T('Вся библиотека вперемешку: {n}', { n: `${all.length} ${plural(all.length, 'трек', 'трека', 'треков')}, ${fmtTotal(total)}` }), onclick: () => playAll(true), html: icon('shuffle') + T('Моя библиотека') }),
-      h('button', { class: 'play big', 'aria-label': T('Слушать мою волну'), onclick: () => player.playWave(), html: icon('play') })));
-  const cont = h('div', { class: 'card cont' }, cardCover(last, 'cont-cover'),
-    h('div', { class: 'cont-txt' }, h('b', {}, S.cur ? T('Сейчас играет') : T('Слушайте сегодня')), h('span', {}, `${last.title} — ${artistOf(last)}`)),
-    h('button', { class: 'btn primary sm', onclick: () => playOne(last), html: icon('play') + T('Слушать') }));
-  wrap.append(h('div', { class: 'home-top' }, wave, cont));
-  const cfg = current();
+  // «Моя волна» — новая музыка, похожая на библиотеку; своя библиотека вперемешку — второй кнопкой. Справа живая пластинка.
+  const rec = h('div', { class: 'rec-host' });
+  wrap.append(h('div', { class: 'hero' },
+    h('div', { class: 'hero-txt' }, h('h1', {}, T('Моя волна')),
+      h('p', {}, artists.length >= 2 ? T('Новые треки, похожие на {a} и {b}. Играют без скачивания.', { a: artists[0].name, b: artists[1].name }) : T('Похожие треки, которых вы ещё не слышали. Играют без скачивания.')),
+      h('div', { class: 'hero-acts' },
+        h('button', { class: 'btn primary lg', type: 'button', onclick: () => player.playWave(), html: icon('play') + T('Слушать волну') }),
+        h('button', { class: 'btn lg', type: 'button', title: T('Вся библиотека вперемешку: {n}', { n: `${all.length} ${plural(all.length, 'трек', 'трека', 'треков')}, ${fmtTotal(total)}` }), onclick: () => playAll(true), html: icon('shuffle') + T('Моя библиотека') }))),
+    rec));
+  mountRecord(rec);
   if (cfg.homeNew) wrap.append(browse.newForYou(section));
 
-  // исполнители
-  const artists = artistsOf(all);
+  const two = h('div', { class: 'home-two' });
   if (cfg.homeArtists && artists.length >= 2) {
-    const row = h('div', { class: 'scroller artists' });
-    for (const a of artists) {
-      const el = h('button', { class: 'artist', type: 'button', title: T('Показать треки: ') + a.name, onclick: () => { const inp = $('#search'); inp.value = a.name; inp.dispatchEvent(new Event('input')); $('#view').scrollTop = 0; } },
-        cardCover(a.cover, 'round'), h('b', {}, a.name), h('span', {}, `${a.n} ${plural(a.n, 'трек', 'трека', 'треков')}`));
-      row.append(el);
-    }
-    wrap.append(section(T('Ваши исполнители'), row));
+    two.append(section(T('Ваши исполнители'), h('div', { class: 'rows' }, ...artists.slice(0, 5).map((a) =>
+      h('button', { class: 'line', type: 'button', title: T('Показать треки: ') + a.name, onclick: () => { const inp = $('#search'); inp.value = a.name; inp.dispatchEvent(new Event('input')); $('#view').scrollTop = 0; } },
+        cardCover(a.cover, 'round'), h('span', { class: 'line-txt' }, h('b', {}, a.name)), h('em', {}, `${a.n} ${plural(a.n, 'трек', 'трека', 'треков')}`))))));
   }
-
-  // часто слушаете: три колонки компактных строк
-  const played = all.filter((t) => t.plays > 0).sort((a, b) => b.plays - a.plays).slice(0, 9);
+  const played = all.filter((t) => t.plays > 0).sort((a, b) => b.plays - a.plays).slice(0, 5);
   if (cfg.homeFrequent && played.length >= 3) {
-    const grid = h('div', { class: 'mini-grid' });
-    for (const t of played) {
-      const row = h('div', { class: 'mini' + (S.cur && S.cur.id === t.id ? ' cur' : ''), onclick: (e) => { if (e.target.closest('.more')) return; playOne(t); } },
-        cardCover(t, 'mini-cover'),
-        h('div', { class: 'mini-txt' }, h('b', {}, t.title), h('span', {}, `${artistOf(t)} · ${fmtTime(t.duration)}`)),
-        h('button', { class: 'icon-btn sm more', 'aria-label': T('Ещё'), html: icon('more'), onclick: (e) => { const r = e.currentTarget.getBoundingClientRect(); trackMenu(t, r.left - 170, r.bottom + 4, 'library'); } }));
-      grid.append(row);
-    }
-    wrap.append(section(T('Часто слушаете'), grid));
+    const rows = played.map((t, i) => h('div', { class: 'line num', dataset: { id: t.id }, role: 'button', tabindex: '0',
+      onclick: (e) => { if (e.target.closest('.more')) return; playOne(t); }, onkeydown: (e) => { if (e.key === 'Enter' && e.target === e.currentTarget) playOne(t); } },
+      h('i', {}, String(i + 1)), cardCover(t, ''), h('span', { class: 'line-txt' }, h('b', {}, t.title), h('span', {}, artistOf(t))),
+      h('button', { class: 'icon-btn sm more', 'aria-label': T('Ещё'), html: icon('more'), onclick: (e) => { const r = e.currentTarget.getBoundingClientRect(); trackMenu(t, r.left - 170, r.bottom + 4, 'library'); } }),
+      h('em', {}, fmtTime(t.duration))));
+    const mark = () => rows.forEach((r) => r.classList.toggle('cur', !!S.cur && String(S.cur.id) === r.dataset.id));
+    mark();
+    const off = bus.on('track', () => { if (document.body.contains(wrap)) mark(); else off(); });
+    two.append(section(T('Часто слушаете'), h('div', { class: 'rows' }, ...rows)));
   }
+  if (two.children.length) wrap.append(two);
 
-  // недавно добавленные: обложки рядом
   if (cfg.homeRecent) {
-    const recent = all.slice().sort((a, b) => (b.added || 0) - (a.added || 0)).slice(0, 14);
-    const row = h('div', { class: 'scroller tiles' });
-    for (const t of recent) row.append(h('button', { class: 'tile', type: 'button', onclick: () => playOne(t) }, cardCover(t, 'tile-cover'), h('b', {}, t.title), h('span', {}, artistOf(t))));
-    wrap.append(section(T('Недавно добавленные'), row));
+    const recent = all.slice().sort((a, b) => (b.added || 0) - (a.added || 0)).slice(0, 6);
+    wrap.append(section(T('Недавно добавленные'), h('div', { class: 'tiles-row' }, ...recent.map((t) =>
+      h('button', { class: 'tile', type: 'button', onclick: () => playOne(t) }, cardCover(t, 'tile-cover'), h('b', {}, t.title), h('span', {}, artistOf(t)))))));
   }
   return wrap;
 }
@@ -403,7 +394,7 @@ export function showPlaylists() {
 }
 
 function emptyState(route) {
-  const rings = '<div class="rings"><i></i><i></i><i></i><b>' + icon('music') + '</b></div>';
+  const rings = '<div class="rings">' + MARK + '</div>';
   if (route === 'favs') return h('div', { class: 'empty', html: rings + `<h2>${T('Здесь появятся любимые')}</h2><p>${T('Нажмите на сердечко у трека, и он окажется в этом списке.')}</p>` });
   if (route !== 'library') return h('div', { class: 'empty', html: rings + `<h2>${T('В плейлисте пока пусто')}</h2><p>${T('Если это импорт с SoundCloud, треки появятся здесь по мере загрузки. Свои треки можно добавить через меню ⋯ у любого трека.')}</p>` });
   return h('div', { class: 'empty' }, h('div', { html: rings }), h('h2', {}, T('Здесь пока тихо')),

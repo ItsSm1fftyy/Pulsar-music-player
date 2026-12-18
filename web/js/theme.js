@@ -1,9 +1,9 @@
 // Оформление: темы, цвета, настройки интерфейса и цвета по обложке.
-import { clamp } from './util.js';
+import { clamp, bus } from './util.js';
 import { t as T } from './i18n.js';
 
 export const PRESETS = {
-  mono: { name: T('Графит'), bg: '#0b0b0c', surface: '#17171a', fg: '#f3f3f4', dim: '#8b8b93', a: '#ffffff', b: '#a1a1aa' },
+  mono: { name: T('Графит'), bg: '#131314', surface: '#19191b', fg: '#ededed', dim: '#a5a5aa', a: '#f0917a', b: '#d9b8a0' },
   nocturne: { name: 'Nocturne', bg: '#0d0b22', surface: '#1a1640', fg: '#f4f0ff', dim: '#9d97c7', a: '#ff5c8a', b: '#7c5cff' },
   ember: { name: 'Ember', bg: '#170e0c', surface: '#2c1b16', fg: '#fff1e8', dim: '#c4a597', a: '#ff8a3d', b: '#ff3d5a' },
   lagoon: { name: 'Lagoon', bg: '#06161a', surface: '#0e2c33', fg: '#e8fbff', dim: '#86b5bf', a: '#2ee6c5', b: '#3a8bff' },
@@ -13,9 +13,9 @@ export const PRESETS = {
 };
 
 export const DEFAULTS = {
-  theme: 'mono', cBg: '#0b0b0c', cFg: '#f3f3f4', cA: '#ffffff', cB: '#a1a1aa',
-  dynamic: false, bgStyle: 'flat', coverShape: 'rounded', radius: 14, blur: 20, glass: 88, scale: 100,
-  density: 'comfortable', font: 'pulsar', grain: false, designV: 3,
+  theme: 'mono', cBg: '#131314', cFg: '#ededed', cA: '#f0917a', cB: '#d9b8a0',
+  dynamic: true, bgStyle: 'flat', coverShape: 'rounded', radius: 10, blur: 20, glass: 88, scale: 100,
+  density: 'comfortable', font: 'pulsar', grain: false, designV: 4,
   anim: 'full', animSpeed: 100, viz: 'bars', vizSens: 100, vizFps: 60, scopeStyle: 'beam',
   lyricsOn: true, lyricsBar: true, lyricsSize: 100, lyricsAlign: 'left', lyricsFill: 'words', lyricsStyle: 'light',
   lyricsBlur: true, lyricsPlain: true, lyricsAnim: 'flow', lyrics_more: true,
@@ -23,18 +23,18 @@ export const DEFAULTS = {
   eqOn: false, eqPreset: 'flat', eqGains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], eqPre: 0, eqAuto: true, eqBass: 0, volPerTrack: false,
   spWidth: 0, spEcho: 0, spEchoTime: 0.32, spOrbit: 0, spOrbitSec: 8, spPlace: false, spX: 0, spZ: -0.7, bgDim: 45, bgVer: 0,
   // значки, стекло и кнопки
-  iconColor: 'auto', coverGlow: true, glassStyle: 'liquid', glassShine: 60, glassRefract: false, playStyle: 'accent',
+  iconColor: 'auto', coverGlow: false, glassStyle: 'solid', glassShine: 60, glassRefract: false, playStyle: 'light',
   // обои: 3D из точек, свои фото и GIF
   wpDensity: 'mid', wpSize: 100, wpBeat: 100, wpMouse: true, wpForce: 100, wpColor: 'accent', wpSpin: 100,
   bgKind: 'photo', bgPhoto: '', bgGif: '', bgPhotoVer: 0, bgGifVer: 0, bgBlurOn: false, bgBlur: 12, bgFit: 'cover', bgSat: 100, bgParallax: false, wpShape: 'square',
   // плеер и главная
-  barStyle: 'float', sideStyle: 'island', seekStyle: 'thin', navLabels: false, homeNew: true, homeArtists: true, homeFrequent: true, homeRecent: true,
+  barStyle: 'dock', sideStyle: 'solid', seekStyle: 'wave', navLabels: true, homeNew: true, homeArtists: true, homeFrequent: true, homeRecent: true,
   // экран «Сейчас играет»: клип на фоне
   clipOn: false, clipQuality: '480', clipDim: 45, clipBlur: 0,
   // динамический островок
   island: false, islandNP: true, islandMain: true, islandClick: 'mini', islandMode: 'expand', islandDate: 'full', islandSec: false,
   islandPosNP: 'tl', islandPosMain: 'tc', islandColor: 'black', islandHex: '#2b2140', islandSize: 'm', islandProgress: true, islandEq: true,
-  lyricsBlurNext: 0, lyricsBlurPast: 0, lyricsWeight: 900, lyricsGap: 32, lyricsGlow: true, timeMode: 'elapsed',
+  lyricsBlurNext: 0, lyricsBlurPast: 0, lyricsWeight: 600, lyricsGap: 32, lyricsGlow: false, timeMode: 'elapsed',
   // ключевое слово в каждой строке текста другим цветом
   lyricsKey: false, lyricsKeyColor: 'accent', lyricsKeyHex: '#ffd23f',
   // верхняя панель в караоке: что показывать и как
@@ -51,7 +51,7 @@ const FONTS = {
   mono: 'ui-monospace, "Cascadia Mono", Consolas, "SF Mono", monospace',
   rounded: 'ui-rounded, "Nunito", "Arial Rounded MT Bold", "Segoe UI", system-ui, sans-serif',
 };
-const ROW = { compact: '3rem', comfortable: '3.75rem', roomy: '4.5rem' };
+const ROW = { compact: '3rem', comfortable: '3.5rem', roomy: '4.25rem' };
 
 let base = PRESETS.nocturne;
 // Преломление в стекле (SVG-фильтр в backdrop-filter) умеют только браузеры на Chromium
@@ -60,9 +60,10 @@ let coverColors = null;
 let cfg = { ...DEFAULTS };
 const root = document.documentElement;
 
-// Новый интерфейс (designV 3) один раз ставит тему «Графит» и спокойный фон. Остальные настройки не трогаются,
-// прежние темы и фоны остаются в списке и выбираются вручную.
-const DESIGN_KEYS = ['theme', 'cBg', 'cFg', 'cA', 'cB', 'bgStyle', 'grain', 'glass', 'blur', 'dynamic'];
+// Новый интерфейс (designV 4, «Пластинка») один раз ставит свою палитру, сплошные панели и полосу по громкости.
+// Остальные настройки не трогаются, а прежние темы, обои, стекло и парящая панель остаются в списке и выбираются вручную.
+const DESIGN_KEYS = ['theme', 'cBg', 'cFg', 'cA', 'cB', 'bgStyle', 'grain', 'glass', 'blur', 'dynamic', 'radius', 'font', 'iconColor', 'coverGlow', 'glassStyle', 'playStyle',
+  'barStyle', 'sideStyle', 'seekStyle', 'navLabels', 'lyricsWeight', 'lyricsGlow'];
 export function mergeSettings(saved) {
   const m = { ...DEFAULTS, ...(saved || {}) };
   if (saved && Object.keys(saved).length && (saved.designV || 0) < DEFAULTS.designV) {
@@ -129,14 +130,14 @@ function paintAccent() {
   } else if (cfg.dynamic && coverColors) [a, b] = coverColors.map((h) => tune(h, light));
   root.style.setProperty('--a', a);
   root.style.setProperty('--b', b);
-  const on = lum(hex2rgb(a)) > .45 && lum(hex2rgb(b)) > .35 ? '#10101a' : '#ffffff';
+  const on = lum(hex2rgb(a)) > .22 ? '#161617' : '#ffffff';
   root.style.setProperty('--on-a', on);
 }
 
 // Цвета с обложки делаем яркими и читаемыми на выбранной теме
 function tune(hex, light) {
   const [h, s, l] = rgb2hsl(...hex2rgb(hex));
-  return hsl2hex(h, clamp(s, .55, .95), light ? clamp(l, .36, .5) : clamp(l, .52, .68));
+  return hsl2hex(h, clamp(s, .5, .8), light ? clamp(l, .36, .46) : clamp(l, .64, .74));
 }
 
 // Экономия в фоне: пока окно свёрнуто или не в фокусе, действует режим экономии, сам выбор пользователя не меняется
@@ -159,6 +160,7 @@ export function applySettings(next) {
   st.setProperty('--bg', base.bg); st.setProperty('--surface', base.surface);
   st.setProperty('--fg', base.fg); st.setProperty('--dim', base.dim);
   root.dataset.light = base.light ? '1' : '0';
+  st.setProperty('--light', base.light ? '#000' : '#fff');  // куда уходит светлая кнопка при наведении
   if (!cfg.autoEco) bgEco = false;
   const low = !!cfg.lowRam || bgEco;
   st.setProperty('--radius', cfg.radius + 'px');
@@ -170,7 +172,7 @@ export function applySettings(next) {
   st.setProperty('--ly-size', String(cfg.lyricsSize / 100));
   const f = FONTS[cfg.font];
   st.setProperty('--f-text', f || '"Pulsar Text", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif');
-  st.setProperty('--f-display', f || '"Pulsar Display", "Pulsar Text", system-ui, sans-serif');
+  st.setProperty('--f-display', f || 'var(--f-text)');
   root.dataset.anim = low && cfg.anim === 'full' ? 'reduced' : cfg.anim;
   root.dataset.low = low ? '1' : '0';
   const b = document.body;
@@ -216,7 +218,7 @@ export function applySettings(next) {
   return cfg;
 }
 
-export function setCoverColors(colors) { coverColors = colors; paintAccent(); }
+export function setCoverColors(colors) { coverColors = colors; paintAccent(); bus.emit('accent'); }
 export const current = () => cfg;
 export const isLight = () => !!base.light;
 
@@ -228,6 +230,7 @@ export function extractColors(url) {
   return new Promise((resolve) => {
     const img = new Image();
     img.decoding = 'async';
+    if (/^https?:/.test(url) && !url.startsWith(location.origin)) img.crossOrigin = 'anonymous';  // обложка SoundCloud: иначе цвета не прочитать
     img.onload = () => {
       try {
         cv = cv || document.createElement('canvas'); cv.width = cv.height = 32;
