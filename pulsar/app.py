@@ -16,6 +16,7 @@ from . import clips, config, core, discover, db as dbmod, i18n, jobs as jobsmod,
 
 mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("font/woff", ".woff")
+mimetypes.add_type("font/woff2", ".woff2")
 mimetypes.add_type("image/svg+xml", ".svg")
 
 ROUTES = []

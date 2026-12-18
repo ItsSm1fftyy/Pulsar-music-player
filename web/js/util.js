@@ -161,9 +161,12 @@ export function initials(t) {
   const w = (t || '?').replace(/[^\p{L}\p{N} ]/gu, '').trim().split(/\s+/);
   return ((w[0] || '?')[0] + (w[1] ? w[1][0] : '')).toUpperCase();
 }
+// знак Pulsar: три кольца пластинки одним цветом
+export const MARK = '<svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="5.5"/><circle cx="12" cy="12" r="1.5"/></svg>';
+
 export function hashColor(id) {
   const hue = (Math.abs(Number(id) || 0) * 137.5) % 360;
-  return `linear-gradient(135deg, hsl(${hue} 62% 46%), hsl(${(hue + 48) % 360} 66% 36%))`;
+  return `hsl(${hue} 22% 30%)`;  // трек без обложки: спокойный цвет, свой у каждого
 }
 
 // Свой фон. Анимированный GIF в режиме экономии заменяется первым кадром: браузер не перерисовывает его постоянно.
