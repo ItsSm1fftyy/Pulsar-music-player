@@ -24,7 +24,7 @@ export const setRouter = (fn) => { go = fn; };
 let openLyricsEditor = () => {};
 export const setEditors = (o) => { openLyricsEditor = o.lyrics; };
 
-const EQ = '<span class="eq"><i></i><i></i><i></i></span>';
+const EQ = '<span class="eq beat"><i></i><i></i><i></i></span>';
 
 export function coverHTML(t, small, cls = '') {
   const img = t.cover >= 2 ? `<img loading="lazy" decoding="async" alt="" src="${coverUrl(t, small)}">` : '';

@@ -5,6 +5,8 @@
 и длительность записи не слишком отличается от трека. Всё остальное можно выбрать вручную через candidates().
 """
 import difflib
+import time
+from concurrent.futures import ThreadPoolExecutor
 import json
 import re
 import urllib.error
@@ -103,11 +105,35 @@ def _script(s):
     return "lat" if re.search(r"[A-Za-z]", s or "") else "other"
 
 
+BUILD = "lyrics-2026-12-16c"
+
+
+def _log(msg):
+    """data/lyrics-timing.log: сколько заняло каждое обращение к сайтам с текстами (для разбора задержек)."""
+    try:
+        import os
+        path = os.path.join(config.DATA, "lyrics-timing.log")
+        # не больше 512 КБ: дальше журнал начинается заново
+        mode = "w" if os.path.exists(path) and os.path.getsize(path) > 512 * 1024 else "a"
+        with open(path, mode, encoding="utf-8") as f:
+            f.write("%s %s %s\n" % (time.strftime("%H:%M:%S"), BUILD, msg))
+    except Exception:
+        pass
+
+
 def _get(path, params=None):
+    t0 = time.time()
+    try:
+        return _get0(path, params)
+    finally:
+        _log("LRCLIB %s %.1f с" % (path, time.time() - t0))
+
+
+def _get0(path, params=None):
     url = "%s%s?%s" % (config.LRC_BASE, path, urllib.parse.urlencode(params or {}))
     req = urllib.request.Request(url, headers={"User-Agent": config.UA_LRC, "Accept": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=15) as r:
+        with urllib.request.urlopen(req, timeout=8) as r:
             return json.loads(r.read().decode("utf-8", "replace"))
     except urllib.error.HTTPError as e:
         if e.code in (400, 404):
@@ -186,9 +212,11 @@ def _has_text(c):
     return isinstance(c, dict) and not c.get("instrumental") and bool(c.get("syncedLyrics") or c.get("plainLyrics"))
 
 
-def find(title, artist="", album="", duration=0, uploader="", more=False):
+def find(title, artist="", album="", duration=0, uploader="", more=False, budget=6.0):
     """Возвращает {'kind': synced|plain|none, 'text', 'match', 'id', 'duration'}.
     more: если в LRCLIB нет текста с таймингами, искать и на других сайтах (find_more)."""
+    t_start = time.time()
+    _log("поиск: %s — %s" % (artist, title))
     ctx = _context(title, artist, duration, uploader)
     pairs = ctx["pairs"]
     best, best_ev = None, None
@@ -219,6 +247,8 @@ def find(title, artist="", album="", duration=0, uploader="", more=False):
     def done(threshold):
         return best is not None and bool(best.get("syncedLyrics")) and best_ev["score"] >= threshold
 
+    # все запросы к LRCLIB уходят одновременно; результаты разбираются в прежнем порядке
+    jobs = []
     for a, t in pairs[:3]:
         if not a:
             continue
@@ -227,27 +257,39 @@ def find(title, artist="", album="", duration=0, uploader="", more=False):
             p["album_name"] = album
         if duration and not ctx["speed"]:  # у ускоренной версии длительность другая, по ней точное совпадение не найти
             p["duration"] = int(round(duration))
-        r = call("/api/get", p)
-        if isinstance(r, dict):
-            consider([r])
-        if done(1.1):
-            break
-    if not done(1.0):
-        for a, t in pairs:
-            p = {"track_name": t}
-            if a:
-                p["artist_name"] = a
-            consider(call("/api/search", p))
-            if done(1.0):
-                break
-    if best is None and pairs:
+        jobs.append(("get", "/api/get", p))
+    for a, t in pairs:
+        p = {"track_name": t}
+        if a:
+            p["artist_name"] = a
+        jobs.append(("search", "/api/search", p))
+    if pairs:
         a, t = pairs[0]
-        consider(call("/api/search", {"q": ("%s %s" % (a, t)).strip()}))
-
-    if more and (best is None or not best.get("syncedLyrics")):
-        extra = find_more(title, artist, duration, have_plain=best is not None)
-        if extra and (best is None or extra["kind"] == "synced"):
-            return extra
+        jobs.append(("q", "/api/search", {"q": ("%s %s" % (a, t)).strip()}))
+    ex = ThreadPoolExecutor(max_workers=min(8, len(jobs) + 1))
+    try:
+        futs = [(k, ex.submit(call, path, p)) for k, path, p in jobs]
+        # NetEase и lyrics.ovh стартуют сразу, не дожидаясь LRCLIB: нужны они только если там нет текста с таймингами
+        extra_f = ex.submit(find_more, title, artist, duration, False) if more else None
+        for k, f in futs:
+            r = f.result()
+            if k == "get":
+                if isinstance(r, dict):
+                    consider([r])
+            elif k == "search" or (k == "q" and best is None):
+                consider(r)
+            if done(1.0):
+                break  # хороший текст с таймингами уже есть: остальные ответы не ждём
+        if extra_f is not None and (best is None or not best.get("syncedLyrics")):
+            try:  # другие сайты ждём не дольше budget с начала поиска; что нашёл LRCLIB, то и показываем
+                extra = extra_f.result(timeout=max(0.2, budget - (time.time() - t_start)))
+            except Exception:
+                extra = None
+            if extra and (best is None or extra["kind"] == "synced"):
+                return extra
+    finally:
+        ex.shutdown(wait=False)
+        _log("поиск закончен за %.1f с, найдено: %s" % (time.time() - t_start, best is not None))
     if not answered and last_err:
         raise last_err
     if best is None:
@@ -429,6 +471,14 @@ _CREDIT = re.compile(r"(作词|作曲|编曲|制作|混音|母带|和声|吉他|
 
 
 def _get_any(url, headers, timeout=7):
+    t0 = time.time()
+    try:
+        return _get_any0(url, headers, timeout)
+    finally:
+        _log("%s %.1f с" % (url.split("?")[0][:60], time.time() - t0))
+
+
+def _get_any0(url, headers, timeout=7):
     req = urllib.request.Request(url, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:

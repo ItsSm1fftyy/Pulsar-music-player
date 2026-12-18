@@ -96,6 +96,7 @@ const P = {
   info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/>',
   power: '<path d="M12 3.5v8M7 6.5a7.5 7.5 0 1010 0"/>',
   calendar: '<rect x="4" y="5.5" width="16" height="14" rx="2.5"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/>',
+  stats: '<path d="M5 19.5v-6M10 19.5V5M15 19.5v-9M20 19.5v-4"/>',
   line: '<rect x="3" y="8" width="18" height="8" rx="4"/><path d="M7 12h7"/>',
   alignr: '<path d="M4 6h16M10 10h10M4 14h16M10 18h10"/>',
   expand: '<path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/>',
@@ -142,10 +143,16 @@ export const bus = {
   emit(ev, ...a) { (subs.get(ev) || []).forEach(fn => fn(...a)); },
 };
 
-export function toast(msg, kind = '', ms = 3600) {
+// action: { label, run } — кнопка в уведомлении (например, «Скачать заново»)
+export function toast(msg, kind = '', ms = 3600, action = null) {
   const root = $('#toasts');
   while (root.children.length > 3) root.firstChild.remove();
   const el = h('div', { class: 'toast ' + kind, role: 'status' }, h('i', { class: 'dot' }), h('span', {}, msg));
+  if (action) {
+    const b = h('button', { class: 'toast-act', type: 'button' }, action.label);
+    b.addEventListener('click', () => { action.run(); el.classList.add('out'); setTimeout(() => el.remove(), 320); });
+    el.append(b); ms = Math.max(ms, 8000);
+  }
   root.append(el);
   setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 320); }, ms);
 }

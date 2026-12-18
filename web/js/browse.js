@@ -1,16 +1,17 @@
 // Новая музыка: «Моя волна», страница исполнителя и общий список треков, которые слушают без скачивания.
-import { get } from './api.js';
+import { get, post } from './api.js';
 import { S } from './store.js';
 import * as player from './player.js';
 import * as remote from './remote.js';
 import { $, h, icon, fmtTime, fmtCount, plural, bus, toast, hashColor } from './util.js';
 import { t as T } from './i18n.js';
+import { glide, rectOf } from './glide.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 let go = () => {};
 export const setRouter = (fn) => { go = fn; };
 
-const EQ = '<span class="eq"><i></i><i></i><i></i></span>';
+const EQ = '<span class="eq beat"><i></i><i></i><i></i></span>';
 
 // ---- строка трека: нажатие — послушать, «+» — скачать, «×» — не нравится (только в волне)
 function rowHTML(r, opts) {
@@ -71,7 +72,7 @@ export function showWave() {
   const page = h('div', { class: 'page wave-page' });
   const listHost = h('div', {});
   const hero = h('div', { class: 'wave-hero' },
-    h('div', { class: 'wave-orb', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')),
+    h('div', { class: 'wave-orb beat beat-pulse', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')),
     h('div', { class: 'wave-txt' }, h('h1', {}, T('Моя волна')),
       h('p', {}, T('Похожие на ваши треки с SoundCloud, которых нет в библиотеке и которые вы ещё не слушали. Играют сразу, без скачивания. Понравилось — нажмите «Скачать».')),
       h('div', { class: 'head-actions' },
@@ -98,33 +99,143 @@ export function showWave() {
 }
 
 // ============================================================ исполнитель
+// ============================================================ профиль SoundCloud
+const TABS = [['overview', T('Обзор')], ['tracks', T('Треки')], ['albums', T('Альбомы')], ['playlists', T('Плейлисты')], ['reposts', T('Репосты')], ['likes', T('Лайки')], ['related', T('Похожие')]];
+const remoteImg = (src, cls = '') => { if (!src) return null; const img = new Image(); img.alt = ''; img.decoding = 'async'; img.referrerPolicy = 'no-referrer'; if (cls) img.className = cls; img.onload = () => img.classList.add('ready'); img.src = src; return img; };
+const plays = (rows) => (shuffle) => {
+  if (!rows.length) return;
+  const ids = rows.map((r) => remote.toTrack(r).id);
+  if (shuffle !== player.P.shuffle) player.toggleShuffle();
+  player.play(shuffle ? ids[Math.floor(Math.random() * ids.length)] : ids[0], ids);
+};
+const setSub = (x) => [x.type, x.year, x.album ? '' : `${x.count} ${plural(x.count, 'трек', 'трека', 'треков')}`].filter(Boolean).join(' · ');
+
+function setTile(x) {
+  const c = h('div', { class: 'cover tile-cover', style: { '--cv': hashColor(x.id) } }, remoteImg(x.cover));
+  c.append(h('span', { class: 'pl-ov', html: icon('list') }));
+  return h('a', { class: 'tile set-tile', href: '#/scset/' + x.id, title: x.title }, c, h('b', {}, x.title), h('span', {}, setSub(x)));
+}
+function userTile(u) {
+  const c = h('div', { class: 'cover u-ava', style: { '--cv': hashColor(u.id) } }, remoteImg(u.avatar && u.avatar.replace('-t200x200.', '-t300x300.')));
+  return h('a', { class: 'tile user-tile', href: '#/artist/' + u.id }, c, h('b', {}, u.name), h('span', {}, u.followers ? `${fmtCount(u.followers)} ${plural(u.followers, 'подписчик', 'подписчика', 'подписчиков')}` : ''));
+}
+const shelfOf = (title, items, make, more) => items.length ? h('section', { class: 'pr-sec' },
+  h('div', { class: 'pr-sec-h' }, h('h2', { class: 'section-title' }, title), more || null), h('div', { class: 'scroller tiles' }, ...items.map(make))) : null;
+const emptyTab = (text) => h('div', { class: 'empty sm' }, h('p', {}, text));
+
 export async function showArtist(id) {
   const view = clearView();
-  const page = h('div', { class: 'page' });
+  const page = h('div', { class: 'page prof' });
   page.append(h('div', { class: 'skeleton tall' }), ...Array.from({ length: 5 }, () => h('div', { class: 'skeleton' })));
   view.append(page);
   let d;
   try { d = await get('/api/sc/user/' + encodeURIComponent(id)); } catch (e) { page.replaceChildren(h('div', { class: 'notice' }, e.message)); return; }
   if (!document.body.contains(page)) return;
-  const u = d.user, rows = d.tracks;
-  const avatar = h('div', { class: 'cover art-ava', style: { '--cv': hashColor(u.id) } });
-  if (u.avatar) { const img = new Image(); img.alt = ''; img.referrerPolicy = 'no-referrer'; img.onload = () => img.classList.add('ready'); img.src = u.avatar.replace('-t200x200.', '-t500x500.'); avatar.append(img); }
-  const playAll = (shuffle) => {
-    if (!rows.length) return;
-    const ids = rows.map((r) => remote.toTrack(r).id);
-    if (shuffle !== player.P.shuffle) player.toggleShuffle();
-    player.play(shuffle ? ids[Math.floor(Math.random() * ids.length)] : ids[0], ids);
+  const u = d.user, top = d.tracks;
+  const cache = new Map();
+  const tab = (name) => {
+    if (!cache.has(name)) cache.set(name, get(`/api/sc/user/${encodeURIComponent(id)}/${name}`).catch((e) => ({ tracks: [], sets: [], users: [], error: e.message })));
+    return cache.get(name);
   };
-  const meta = [u.followers ? `${fmtCount(u.followers)} ${plural(u.followers, 'подписчик', 'подписчика', 'подписчиков')}` : '', u.city].filter(Boolean).join(', ');
-  page.replaceChildren(h('div', { class: 'head art-head' }, avatar,
-    h('div', {}, h('div', { class: 'kicker' }, T('Исполнитель на SoundCloud')), h('h1', {}, u.name), h('div', { class: 'meta' }, meta || T('Популярные треки')),
-      h('div', { class: 'head-actions' },
-        h('button', { class: 'btn primary', onclick: () => playAll(false), html: icon('play') + T('Слушать') }),
-        h('button', { class: 'btn', onclick: () => playAll(true), html: icon('shuffle') + T('Перемешать') }),
-        u.url ? h('button', { class: 'btn', onclick: () => window.open(u.url, '_blank', 'noopener'), html: icon('link') + T('Открыть на SoundCloud') }) : null))),
-  rows.length ? h('div', { class: 'section-title' }, T('Популярное')) : h('div', { class: 'empty' }, h('h2', {}, T('Треков нет')), h('p', {}, T('У исполнителя нет треков, доступных для прослушивания.'))),
-  rows.length ? remoteList(rows) : '');
+
+  // ---- шапка
+  const banner = h('div', { class: 'pr-banner' + (u.banner ? '' : ' soft') }, remoteImg(u.banner || u.avatar_big || u.avatar, 'pr-bimg'));
+  const ava = h('div', { class: 'cover pr-ava', style: { '--cv': hashColor(u.id) } }, remoteImg(u.avatar_big || u.avatar));
+  const place = [u.city, u.country].filter(Boolean).join(', ');
+  const sub = [u.full_name && u.full_name !== u.name ? u.full_name : '', place, u.since ? T('на SoundCloud с {y}', { y: u.since }) : ''].filter(Boolean).join(' · ');
+  const nums = [[u.followers, 'подписчик', 'подписчика', 'подписчиков'], [u.tracks, 'трек', 'трека', 'треков'], [u.playlists, 'плейлист', 'плейлиста', 'плейлистов'], [u.followings, 'подписка', 'подписки', 'подписок']]
+    .filter(([n]) => n > 0).map(([n, a, b, c]) => h('span', {}, h('b', {}, fmtCount(n)), ' ' + plural(n, a, b, c)));
+  const bio = u.bio ? h('p', { class: 'pr-bio' }, u.bio) : null;
+  const bioMore = bio ? h('button', { class: 'pr-more', type: 'button', onclick: (e) => { bio.classList.toggle('open'); e.currentTarget.textContent = bio.classList.contains('open') ? T('Свернуть') : T('Показать полностью'); } }, T('Показать полностью')) : null;
+  const head = h('header', { class: 'pr-head' }, banner,
+    h('div', { class: 'pr-id' }, ava,
+      h('div', { class: 'pr-name' },
+        h('h1', {}, u.name, u.verified ? h('span', { class: 'pr-ok', title: T('Подтверждённый аккаунт'), html: icon('check') }) : null),
+        sub ? h('div', { class: 'pr-sub' }, sub) : null,
+        nums.length ? h('div', { class: 'pr-nums' }, ...nums) : null)),
+    bio, bioMore,
+    h('div', { class: 'head-actions pr-acts' },
+      h('button', { class: 'btn primary', onclick: () => plays(top)(false), html: icon('play') + T('Слушать') }),
+      h('button', { class: 'btn', onclick: () => plays(top)(true), html: icon('shuffle') + T('Перемешать') }),
+      u.url ? h('button', { class: 'btn', onclick: () => window.open(u.url, '_blank', 'noopener'), html: icon('link') + T('Открыть на SoundCloud') }) : null));
+
+  // ---- вкладки
+  const nav = h('nav', { class: 'pr-tabs', role: 'tablist' });
+  const body = h('div', { class: 'pr-body' });
+  const btns = TABS.map(([k, label]) => h('button', { type: 'button', role: 'tab', dataset: { k }, onclick: () => open(k) }, label));
+  nav.append(...btns);
+  let cur = '';
+  async function open(k) {
+    if (k === cur) return;
+    cur = k;
+    btns.forEach((b) => { b.classList.toggle('on', b.dataset.k === k); b.setAttribute('aria-selected', String(b.dataset.k === k)); });
+    glide(nav, rectOf(nav.querySelector('button.on')));
+    body.replaceChildren(h('div', { class: 'skeleton' }), h('div', { class: 'skeleton' }));
+    const content = await render(k);
+    if (cur === k && document.body.contains(body)) body.replaceChildren(...[content].flat().filter(Boolean));
+  }
+  async function render(k) {
+    if (k === 'overview') {
+      const [al, pl, rp, rel] = await Promise.all(['albums', 'playlists', 'reposts', 'related'].map(tab));
+      const pop = top.slice(0, 6);
+      return [
+        pop.length ? h('section', { class: 'pr-sec' }, h('div', { class: 'pr-sec-h' }, h('h2', { class: 'section-title' }, T('Популярное')), top.length > 6 ? h('button', { class: 'btn sm', onclick: () => open('tracks'), html: T('Все треки') + icon('chevron') }) : null), remoteList(pop)) : null,
+        shelfOf(T('Альбомы'), al.sets, setTile, al.sets.length > 6 ? h('button', { class: 'btn sm', onclick: () => open('albums'), html: T('Все') + icon('chevron') }) : null),
+        shelfOf(T('Плейлисты'), pl.sets, setTile, pl.sets.length > 6 ? h('button', { class: 'btn sm', onclick: () => open('playlists'), html: T('Все') + icon('chevron') }) : null),
+        rp.tracks.length ? h('section', { class: 'pr-sec' }, h('div', { class: 'pr-sec-h' }, h('h2', { class: 'section-title' }, T('Репосты')), h('button', { class: 'btn sm', onclick: () => open('reposts'), html: T('Все') + icon('chevron') })), remoteList(rp.tracks.slice(0, 4))) : null,
+        shelfOf(T('Похожие исполнители'), rel.users, userTile),
+        !pop.length && !al.sets.length && !pl.sets.length ? emptyTab(T('У исполнителя пока нет треков, которые можно послушать.')) : null,
+      ];
+    }
+    const r = await tab(k === 'tracks' ? 'tracks' : k);
+    if (k === 'tracks') {
+      const rows = r.tracks.length ? r.tracks : top;
+      return rows.length ? [h('div', { class: 'pr-tools' }, h('span', {}, T('{n}, новые сверху', { n: `${rows.length} ${plural(rows.length, 'трек', 'трека', 'треков')}` })), h('button', { class: 'btn sm', onclick: () => plays(rows)(false), html: icon('play') + T('Слушать по порядку') })), remoteList(rows)] : emptyTab(r.error || T('Треков нет.'));
+    }
+    if (k === 'albums' || k === 'playlists') return r.sets.length ? h('div', { class: 'set-grid' }, ...r.sets.map(setTile)) : emptyTab(r.error || (k === 'albums' ? T('Альбомов нет.') : T('Плейлистов нет.')));
+    if (k === 'related') return r.users.length ? h('div', { class: 'set-grid users' }, ...r.users.map(userTile)) : emptyTab(r.error || T('SoundCloud не знает похожих исполнителей.'));
+    // репосты и лайки: треки списком, плейлисты полкой
+    const parts = [r.sets.length ? shelfOf(k === 'likes' ? T('Плейлисты и альбомы') : T('Плейлисты'), r.sets, setTile) : null,
+      r.tracks.length ? h('section', { class: 'pr-sec' }, h('h2', { class: 'section-title' }, T('Треки')), remoteList(r.tracks)) : null].filter(Boolean);
+    return parts.length ? parts : emptyTab(r.error || (k === 'likes' ? T('Лайки скрыты или их нет.') : T('Репостов нет.')));
+  }
+  page.replaceChildren(head, nav, body);
+  // «Показать полностью» — только если описание и правда не влезло в три строки
+  if (bio) requestAnimationFrame(() => { if (bio.scrollHeight <= bio.clientHeight + 2) bioMore.remove(); });
+  open('overview');
+  new ResizeObserver(() => glide(nav, rectOf(nav.querySelector('button.on')), true)).observe(nav);
 }
+
+// ============================================================ альбом или плейлист SoundCloud без импорта
+export async function showSet(id) {
+  const view = clearView();
+  const page = h('div', { class: 'page prof' });
+  page.append(h('div', { class: 'skeleton tall' }), ...Array.from({ length: 5 }, () => h('div', { class: 'skeleton' })));
+  view.append(page);
+  let d;
+  try { d = await get('/api/sc/playlist/' + encodeURIComponent(id)); } catch (e) { page.replaceChildren(h('div', { class: 'notice' }, e.message)); return; }
+  if (!document.body.contains(page)) return;
+  const x = d.set, rows = d.tracks;
+  const total = rows.reduce((a, r) => a + (r.duration || 0), 0) || x.duration;
+  const cover = h('div', { class: 'cover set-cover', style: { '--cv': hashColor(x.id) } }, remoteImg(x.cover_big || x.cover));
+  const meta = [x.artist ? h('a', { href: '#/artist/' + x.artist_id }, x.artist) : null, x.year, `${rows.length || x.count} ${plural(rows.length || x.count, 'трек', 'трека', 'треков')}`, total >= 60 ? fmtLong(total) : '']
+    .filter(Boolean).flatMap((v, i) => (i ? [' · ', v] : [v]));
+  const importBtn = h('button', { class: 'btn', html: icon('download') + T('В библиотеку'), onclick: async (e) => {
+    const b = e.currentTarget; b.disabled = true;
+    try { await post('/api/sc/import', { url: x.url, name: x.title }); toast(T('Скачиваю «{title}»: появится в плейлистах', { title: x.title }), 'ok'); } catch (err) { toast(err.message, 'err'); b.disabled = false; }
+  } });
+  page.replaceChildren(...[
+    h('header', { class: 'head set-head' }, cover,
+      h('div', {}, h('div', { class: 'kicker' }, T('{type} на SoundCloud', { type: x.type })), h('h1', {}, x.title), h('div', { class: 'meta' }, ...meta),
+        h('div', { class: 'head-actions' },
+          h('button', { class: 'btn primary', onclick: () => plays(rows)(false), html: icon('play') + T('Слушать') }),
+          h('button', { class: 'btn', onclick: () => plays(rows)(true), html: icon('shuffle') + T('Перемешать') }),
+          x.url ? importBtn : null,
+          x.url ? h('button', { class: 'btn', onclick: () => window.open(x.url, '_blank', 'noopener'), html: icon('link') + T('Открыть на SoundCloud') }) : null))),
+    x.desc ? h('p', { class: 'pr-bio set-desc' }, x.desc) : null,
+    rows.length ? remoteList(rows) : h('div', { class: 'empty' }, h('h2', {}, T('Треков нет')), h('p', {}, T('В этом плейлисте нет треков, доступных для прослушивания.')))].filter(Boolean));
+}
+function fmtLong(s) { const m = Math.round(s / 60); return m < 60 ? T('{m} мин', { m }) : T('{h} ч {m} мин', { h: Math.floor(m / 60), m: m % 60 }); }
 
 // ============================================================ главная: «Новое для вас»
 export function newForYou(section) {

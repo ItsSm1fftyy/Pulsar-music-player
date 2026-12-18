@@ -12,7 +12,7 @@ import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import clips, config, core, discover, db as dbmod, i18n, jobs as jobsmod, launcher, lyrics, sc, tags, ytdlp
+from . import clips, config, core, discover, db as dbmod, i18n, jobs as jobsmod, launcher, lyrics, sc, stats, tags, ytdlp
 
 mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("font/woff", ".woff")
@@ -48,6 +48,8 @@ class Pulsar:
         self.lib = core.Library(self.db, self.settings, self.jobs)
         self.lib.cleanup_leftovers()
         migrate_backgrounds()
+        # файлы, где за mp3-тегом спрятан AAC/Opus, браузер не открывает — чиним в фоне один раз при запуске
+        threading.Thread(target=self.lib.repair_formats, daemon=True, name="repair").start()
         self.port = 0
 
     def rev(self):
@@ -339,14 +341,101 @@ def _track_or_404(tid):
     return tr
 
 
+_LY_STARTED = set()  # треки, для которых фоновый поиск текста уже запущен в этом процессе
+
+
 @route("GET", r"/api/audio/(\d+)")
 def audio(h, tid):
     tr = _track_or_404(tid)
+    # текст ищем в фоне, пока трек играет: запуск здесь, а не в интерфейсе, поэтому отдача файла ничего не ждёт
+    if not tr["lyrics"] and tr["id"] not in _LY_STARTED and APP.settings.get("auto_lyrics", True):
+        _LY_STARTED.add(tr["id"])
+        APP.lib.queue_lyrics(tr["id"])
     path = APP.lib.audio_path(tr)
     if not os.path.isfile(path):
         raise ApiError("Файл не найден на диске", 404)
     ext = os.path.splitext(path)[1].lower()
     h.send_file(path, config.MIME.get(ext, "application/octet-stream"), "no-store")
+
+
+@route("GET", r"/api/audio/(\d+)/check")
+def audio_check(h, tid):
+    """Плеер не смог открыть трек: что с файлом. Если это AAC под видом mp3 — сразу чиним."""
+    tr = _track_or_404(tid)
+    path = APP.lib.audio_path(tr)
+    if not os.path.isfile(path):
+        h.json({"exists": False, "sc": bool(tr["sc_id"])})
+        return
+    if APP.lib.repair_formats([tr["id"]]):
+        h.json({"exists": True, "fixed": True})
+        return
+    try:
+        with open(path, "rb") as f:
+            head = f.read(4096)
+    except OSError:
+        head = b""
+    n = tags._id3_len(head)
+    real = tags.sniff_ext(head[n:n + 256] if n and n < len(head) else head)
+    h.json({"exists": True, "fixed": False, "size": os.path.getsize(path), "ext": os.path.splitext(path)[1].lstrip(".").lower(),
+            "real": real, "sc": bool(tr["sc_id"])})
+
+
+@route("POST", r"/api/tracks/(\d+)/redownload")
+def track_redownload(h, tid):
+    tr = _track_or_404(tid)
+    try:
+        job = APP.lib.redownload(tr["id"])
+    except sc.SCError as e:
+        raise ApiError(str(e))
+    h.json({"job": job.id if hasattr(job, "id") else job})
+
+
+# ================================================================ история и статистика
+@route("POST", r"/api/history")
+def history_add(h):
+    """Плеер сообщает, что трек отзвучал: сколько секунд и откуда его включили."""
+    d = h.json_body()
+    try:
+        secs = max(0.0, min(6 * 3600.0, float(d.get("secs") or 0)))
+        dur = max(0.0, float(d.get("dur") or 0))
+        ts = int(d.get("ts") or time.time())
+    except (TypeError, ValueError):
+        raise ApiError("Неверные данные")
+    if secs < 5:
+        h.json({"ok": False})
+        return
+    tid = d.get("tid")
+    tid = int(tid) if isinstance(tid, (int, float)) and APP.db.track(int(tid)) else None
+    APP.db.add_history(ts=min(ts, int(time.time())), tid=tid, sc_id=str(d.get("sc_id") or "")[:40] or None,
+                       title=str(d.get("title") or "")[:300], artist=str(d.get("artist") or "")[:200],
+                       cover=str(d.get("cover") or "")[:500], secs=round(secs, 1), dur=round(dur, 1), ctx=str(d.get("ctx") or "")[:40])
+    h.json({"ok": True})
+
+
+@route("GET", r"/api/stats")
+def stats_get(h):
+    rng = h.q.get("range", "month")
+    h.json(stats.compute(APP.db, rng if rng in stats.RANGES else "month"))
+
+
+# Журнал ошибок воспроизведения: что именно сказал браузер. Пригодится, если ошибка повторится.
+@route("POST", r"/api/log/playback")
+def log_playback(h):
+    d = h.json_body()
+    line = "%s\t%s\t%s\t%s\t%s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), str(d.get("id"))[:40], str(d.get("code"))[:4],
+                                       str(d.get("msg") or "")[:300].replace("\n", " "), str(d.get("what") or "")[:80])
+    p = os.path.join(config.DATA, "playback-errors.log")
+    try:
+        if os.path.isfile(p) and os.path.getsize(p) > 200_000:
+            with open(p, "r", encoding="utf-8", errors="replace") as f:
+                keep = f.readlines()[-300:]
+            with open(p, "w", encoding="utf-8") as f:
+                f.writelines(keep)
+        with open(p, "a", encoding="utf-8") as f:
+            f.write(line)
+    except OSError:
+        pass
+    h.json({"ok": True})
 
 
 def _sniff(data_head):
@@ -743,11 +832,39 @@ def sc_users(h):
 @route("GET", r"/api/sc/user/(\d+)")
 def sc_user(h, uid):
     kind = "tracks" if h.q.get("kind") == "tracks" else "toptracks"
-    u = sc.user(uid)
+    try:
+        u = sc.user_full(uid)
+    except sc.SCError:
+        u = sc.user(uid)
     rows = sc.user_tracks(uid, kind)
     if not rows and kind == "toptracks":
         rows = sc.user_tracks(uid, "tracks")
     h.json({"user": u, "tracks": discover.tracks_view(APP.db, rows)})
+
+
+@route("GET", r"/api/sc/user/(\d+)/(tracks|popular|albums|playlists|reposts|likes|related)")
+def sc_user_tab(h, uid, tab):
+    """Вкладки профиля. Ошибка одной вкладки (например, скрытые лайки) не ломает страницу."""
+    out = {"tracks": [], "sets": [], "users": [], "error": ""}
+    try:
+        if tab in ("tracks", "popular"):
+            out["tracks"] = discover.tracks_view(APP.db, sc.user_tracks(uid, "toptracks" if tab == "popular" else "tracks"))
+        elif tab in ("albums", "playlists"):
+            out["sets"] = sc.user_sets(uid, tab)
+        elif tab in ("reposts", "likes"):
+            tr, sets = sc.user_mixed(uid, tab)
+            out["tracks"], out["sets"] = discover.tracks_view(APP.db, tr), sets
+        else:
+            out["users"] = sc.related_users(uid)
+    except sc.SCError as e:
+        out["error"] = str(e)
+    h.json(out)
+
+
+@route("GET", r"/api/sc/playlist/(\d+)")
+def sc_playlist(h, pid):
+    info, tracks = sc.playlist(pid)
+    h.json({"set": info, "tracks": discover.tracks_view(APP.db, tracks)})
 
 
 @route("GET", r"/api/wave")

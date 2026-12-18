@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import threading
+import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -35,7 +36,24 @@ def tracks_db(base):
         1004: t(1004, "Preview Only", "Some Artist", 200, policy="SNIP"),
         1005: t(1005, "Blocked Track", "Some Artist", 100, policy="BLOCK"),
         1006: t(1006, "No Stream Neon", "Aria Vale", 6, tcs="none", art=False),
+        # для «Моей волны» и поиска исполнителей: треки, которых нет в библиотеке
+        2001: t(2001, "Velvet Static", "Lumen Drift", 6),
+        2002: t(2002, "Lumen Drift - Glass Harbour", "lumen-drift", 6),
+        2003: t(2003, "Paper Moons", "Okra Tide", 6, tcs="hls"),
+        2004: t(2004, "Low Orbit", "Okra Tide", 6),
+        2005: t(2005, "Okra Tide - Salt", "okratide", 6),
+        2006: t(2006, "Snippet Only", "Lumen Drift", 200, policy="SNIP"),
+        2007: t(2007, "Night Ferry", "Mira Kell", 6),
     }
+
+
+USERS = {
+    "777": {"id": 777, "username": "Aria Vale", "followers_count": 12000, "track_count": 2, "permalink_url": "https://soundcloud.com/aria-vale", "city": "Riga",
+            "full_name": "Ария Вейл", "description": "Пишу музыку по ночам.\nКонцерты и новости — в профиле.", "followings_count": 80, "playlist_count": 2,
+            "likes_count": 1, "verified": True, "created_at": "2016-03-01T10:00:00Z", "country_code": "LV"},
+    "778": {"id": 778, "username": "Lumen Drift", "followers_count": 4100, "track_count": 3, "permalink_url": "https://soundcloud.com/lumen-drift", "city": ""},
+}
+USER_TRACKS = {"777": [1001, 1003], "778": [2001, 2002, 2006]}
 
 
 LRC = [
@@ -77,9 +95,11 @@ def make_fixtures(folder):
     ff("-i", tone, "-f", "segment", "-segment_time", "3", "-c", "copy", os.path.join(folder, "seg%d.mp3"))
     cover = os.path.join(folder, "cover.jpg")
     ff("-f", "lavfi", "-i", "color=c=0xd0407a:s=500x500", "-frames:v", "1", cover)
+    clip = os.path.join(folder, "clip.webm")
+    ff("-f", "lavfi", "-i", "testsrc=size=320x180:rate=12:duration=6", "-c:v", "libvpx-vp9", "-b:v", "150k", "-an", clip)
     big = os.path.join(folder, "big.jpg")
     ff("-f", "lavfi", "-i", "color=c=0x2060d0:s=1600x1600", "-frames:v", "1", big)
-    FIX.update(folder=folder, tone=tone, cover=cover, big=big)
+    FIX.update(folder=folder, tone=tone, cover=cover, big=big, clip=clip)
     return FIX
 
 
@@ -119,7 +139,18 @@ class H(BaseHTTPRequestHandler):
             return self.out(200, open(src, "rb").read(), "image/jpeg")
         m = re.fullmatch(r"/cdn/(\d+)\.mp3", p)
         if m:
-            return self.out(200, open(FIX["tone"], "rb").read(), "audio/mpeg")
+            data = open(FIX["tone"], "rb").read()
+            if CTL.get("slow"):  # медленный CDN: размер известен сразу, данные идут кусками
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/mpeg")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                step = len(data) // 8 + 1
+                for i in range(0, len(data), step):
+                    self.wfile.write(data[i:i + step]); self.wfile.flush()
+                    time.sleep(0.4)
+                return
+            return self.out(200, data, "audio/mpeg")
         m = re.fullmatch(r"/cdn/(\d+)\.m3u8", p)
         if m:
             return self.out(200, ("#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:3,\n/cdn/seg0.mp3\n#EXTINF:3,\n/cdn/seg1.mp3\n#EXT-X-ENDLIST\n").encode(),
@@ -167,7 +198,7 @@ class H(BaseHTTPRequestHandler):
                 return self.out(200, {"lyrics": OVH[(a, t)]})
             return self.out(404, {"error": "No lyrics found"})
         # ---- SoundCloud API
-        if self.headers.get("Host") and p.startswith(("/search", "/resolve", "/tracks", "/users", "/media")):
+        if self.headers.get("Host") and p.startswith(("/search", "/resolve", "/tracks", "/users", "/media", "/playlists", "/stream")):
             if q.get("client_id") != CID["valid"]:
                 return self.out(401, {"error": "bad client_id"})
             if p == "/search/tracks":
@@ -191,6 +222,40 @@ class H(BaseHTTPRequestHandler):
             if p == "/tracks":
                 ids = [int(x) for x in q.get("ids", "").split(",") if x]
                 return self.out(200, [db[i] for i in ids if i in db])
+            m = re.fullmatch(r"/tracks/(\d+)/related", p)
+            if m:
+                CTL.setdefault("related", []).append(m.group(1))
+                ids = [2001, 2002, 2003, 2004, 2005, 2006, 2007, 1002, 1006]
+                return self.out(200, {"collection": [db[i] for i in ids], "next_href": None})
+            if p == "/search/users":
+                needle = q.get("q", "").lower()
+                hits = [dict(u, avatar_url="%s/art/u%s-large.jpg" % (base, k)) for k, u in USERS.items() if any(w in u["username"].lower() for w in needle.split())]
+                return self.out(200, {"collection": hits, "next_href": None})
+            def pset(i, title, st, ids, year):
+                return {"id": i, "title": title, "set_type": st, "is_album": st == "album", "track_count": len(ids), "duration": 6000 * len(ids),
+                        "release_date": "%s-05-01T00:00:00Z" % year, "likes_count": 40, "permalink_url": "https://soundcloud.com/aria-vale/sets/s%d" % i,
+                        "artwork_url": "%s/art/%d-large.jpg" % (base, ids[0]), "user": {"id": 777, "username": "Aria Vale"},
+                        "tracks": [db[ids[0]]] + [{"id": x, "kind": "track"} for x in ids[1:]]}
+            SETS = {501: pset(501, "Северные огни", "album", [1001, 1003], 2024), 502: pset(502, "Ночной эфир", "ep", [1003], 2022),
+                    601: pset(601, "Для дороги", "", [1001, 1002, 1003], 2023)}
+            if p == "/users/777/albums":
+                return self.out(200, {"collection": [SETS[501], SETS[502]], "next_href": None})
+            if p == "/users/777/playlists_without_albums":
+                return self.out(200, {"collection": [SETS[601]], "next_href": None})
+            if p == "/stream/users/777/reposts":
+                return self.out(200, {"collection": [{"type": "track-repost", "track": db[2001]}, {"type": "playlist-repost", "playlist": SETS[601]}], "next_href": None})
+            if p == "/users/777/relatedartists":
+                return self.out(200, {"collection": [dict(USERS["778"], avatar_url="%s/art/u778-large.jpg" % base)], "next_href": None})
+            m = re.fullmatch(r"/playlists/(\d+)", p)
+            if m:
+                i = int(m.group(1))
+                return self.out(200, SETS[i]) if i in SETS else self.out(404, {})
+            m = re.fullmatch(r"/users/(77[78])", p)
+            if m:
+                return self.out(200, dict(USERS[m.group(1)], avatar_url="%s/art/u%s-large.jpg" % (base, m.group(1))))
+            m = re.fullmatch(r"/users/(77[78])/(toptracks|tracks)", p)
+            if m and m.group(1) in USER_TRACKS and not (m.group(1) == "777" and m.group(2) == "tracks"):
+                return self.out(200, {"collection": [db[i] for i in USER_TRACKS[m.group(1)]], "next_href": None})
             m = re.fullmatch(r"/tracks/(\d+)", p)
             if m:
                 i = int(m.group(1))

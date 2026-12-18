@@ -15,6 +15,17 @@ if url.startswith("scsearch"):
     print(json.dumps({"id": 1006, "title": "Fallback Hit for " + q, "url": "https://soundcloud.com/aria-vale/track-1006",
                       "uploader": "Aria Vale", "duration": 6}))
     sys.exit(0)
+if url.startswith("ytsearch"):  # клип на YouTube
+    q = url.split(":", 1)[1]
+    if "nothing" in q.lower():
+        sys.exit(0)
+    tpl = a[a.index("-o") + 1]
+    path = tpl.replace("%(ext)s", "webm")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    shutil.copy(os.environ["FAKE_CLIP"], path)
+    idx = a[a.index("--playlist-items") + 1] if "--playlist-items" in a else "1"
+    print(json.dumps({"id": "yt" + idx, "title": "Clip %s for %s" % (idx, q), "webpage_url": "https://youtube.com/watch?v=yt" + idx}))
+    sys.exit(0)
 if "-o" in a and "--no-simulate" in a:
     tpl = a[a.index("-o") + 1]
     path = tpl.replace("%(id)s", "1006").replace("%(ext)s", "mp3")

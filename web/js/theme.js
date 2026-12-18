@@ -19,7 +19,7 @@ export const DEFAULTS = {
   anim: 'full', animSpeed: 100, viz: 'bars', vizSens: 100, vizFps: 60, scopeStyle: 'beam',
   lyricsOn: true, lyricsBar: true, lyricsSize: 100, lyricsAlign: 'left', lyricsFill: 'words', lyricsStyle: 'light',
   lyricsBlur: true, lyricsPlain: true, lyricsAnim: 'flow', lyrics_more: true,
-  auto_lyrics: true, concurrency: 2, lowRam: false, autoEco: false, browser: 'auto',
+  auto_lyrics: true, concurrency: 2, beatBars: true, lowRam: false, autoEco: false, browser: 'auto',
   eqOn: false, eqPreset: 'flat', eqGains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], eqPre: 0, eqAuto: true, eqBass: 0, volPerTrack: false,
   spWidth: 0, spEcho: 0, spEchoTime: 0.32, spOrbit: 0, spOrbitSec: 8, spPlace: false, spX: 0, spZ: -0.7, bgDim: 45, bgVer: 0,
   // значки, стекло и кнопки

@@ -171,13 +171,15 @@ class Library:
         return kind
 
     def read_lyrics(self, tid):
+        tr = self.db.track(tid) or {}
+        state = tr.get("lyrics", "") or ""  # "" — поиск ещё не закончился (или не начинался), иначе synced/plain/none
         p = self.lyrics_path(tid)
         if not p:
-            return {"kind": "none", "text": "", "match": "", "rec_dur": 0, "scale": 1}
-        tr = self.db.track(tid) or {}
+            return {"kind": "none", "text": "", "match": "", "rec_dur": 0, "scale": 1, "state": state}
         with open(p, "r", encoding="utf-8", errors="replace") as f:
             return {"kind": "synced" if p.endswith(".lrc") else "plain", "text": f.read(),
-                    "match": tr.get("lyr_match", ""), "rec_dur": tr.get("lyr_dur", 0), "scale": tr.get("lyr_scale", 1)}
+                    "match": tr.get("lyr_match", ""), "rec_dur": tr.get("lyr_dur", 0), "scale": tr.get("lyr_scale", 1),
+                    "state": state}
 
     def queue_lyrics(self, tid):
         tr = self.db.track(tid)
@@ -257,8 +259,20 @@ class Library:
             return pid
         return self.jobs.add("import", "Импорт: %s" % url.split("soundcloud.com/")[-1][:60], run)
 
-    def add_sc(self, job, info, playlist_id=None, pos=None):
-        dupe = self.db.find_dupe(info.get("sc_id") or None, info.get("url") or None)
+    def redownload(self, tid):
+        """Файл трека пропал или испорчен: скачать его заново из SoundCloud и подменить в той же записи
+        (лайки, плейлисты, прослушивания и текст остаются)."""
+        tr = self.db.track(tid)
+        if not tr or not tr["sc_id"]:
+            raise sc.SCError("Трек не из SoundCloud — скачать заново нельзя")
+        info = {"sc_id": tr["sc_id"], "url": tr["sc_url"] or "", "title": tr["title"], "artist": tr["artist"] or "", "album": tr["album"] or ""}
+
+        def run(job):
+            return self.add_sc(job, info, replace=tid)
+        return self.jobs.add("download", "Заново: %s" % tr["title"], run, sc_id=tr["sc_id"])
+
+    def add_sc(self, job, info, playlist_id=None, pos=None, replace=None):
+        dupe = None if replace else self.db.find_dupe(info.get("sc_id") or None, info.get("url") or None)
         if dupe:
             if playlist_id is not None:
                 self.db.playlist_add(playlist_id, dupe["id"], pos)
@@ -302,16 +316,28 @@ class Library:
         def prog(f):
             job.progress = f
         used_fallback = False
+        kind = discover.preview_kind(info.get("sc_id"))
+        if kind and kind != "mp3":
+            # трек уже слушали, и SoundCloud отдал его не в mp3: копируем как есть, без mp3-тега
+            # (тег перед AAC делает файл нечитаемым для браузера), название и обложка всё равно в библиотеке
+            dest = unique_path(config.MUSIC, "%s [%s].%s" % (stem, tag, kind))
+            part = dest + ".part"
+            with open(part, "wb") as out:
+                discover.take_preview(info.get("sc_id"), out)
+            job.stage = "Из прослушанного"
         try:
-            if not info.get("transcodings") and not info.get("sc_id"):
+            if kind and kind != "mp3":
+                pass  # уже скопирован выше
+            elif not info.get("transcodings") and not info.get("sc_id"):
                 raise sc.SCError("нет данных о потоке")
-            with open(part, "wb") as out:  # трек уже слушали без скачивания: файл есть в кэше
-                out.write(id3)
-                cached = discover.take_preview(info.get("sc_id"), out)
-            if cached:
-                job.stage = "Из прослушанного"
             else:
-                sc.download(info, part, id3, prog, job.cancelled)
+                with open(part, "wb") as out:  # трек уже слушали без скачивания: файл есть в кэше
+                    out.write(id3)
+                    cached = discover.take_preview(info.get("sc_id"), out)
+                if cached:
+                    job.stage = "Из прослушанного"
+                else:
+                    sc.download(info, part, id3, prog, job.cancelled)
         except sc.Cancelled:
             self._rm(part)
             raise
@@ -341,7 +367,14 @@ class Library:
         if not dur or info.get("policy") == "SNIP":
             dur = tags.read_tags(dest)["duration"] or dur
         with self.import_lock:
-            dupe = self.db.find_dupe(info.get("sc_id") or None, info.get("url") or None)
+            dupe = None if replace else self.db.find_dupe(info.get("sc_id") or None, info.get("url") or None)
+            if replace:
+                old = self.db.track(replace)
+                self.db.update_track(replace, file=os.path.relpath(dest, config.MUSIC), duration=dur)
+                if old and os.path.abspath(self.audio_path(old)) != os.path.abspath(dest):
+                    self._rm(self.audio_path(old))
+                job.stage = "Готово: файл скачан заново"
+                return replace
             if dupe:
                 self._rm(dest)
                 tid = dupe["id"]
@@ -360,17 +393,10 @@ class Library:
                     pass
         if playlist_id is not None:
             self.db.playlist_add(playlist_id, tid, pos)
+        # текст ищется отдельной фоновой задачей: трек готов к проигрыванию сразу, не дожидаясь поиска
         if self.settings.get("auto_lyrics", True) and not dupe:
-            job.stage = "Ищу текст"
-            job.progress = None
-            try:
-                res = self.find_lyrics(tid, force=False)
-                job.stage = {"synced": "Готово, текст найден", "plain": "Готово, текст без таймингов"}.get(
-                    res["kind"], "Готово, текста нет")
-            except lyrics.LyricsError:
-                job.stage = "Готово, текст не найден (нет связи с LRCLIB)"
-        else:
-            job.stage = "Готово"
+            self.queue_lyrics(tid)
+        job.stage = "Готово"
         return tid
 
     @staticmethod
@@ -391,6 +417,32 @@ class Library:
             if p:
                 self._rm(p)
         self.db.delete_track(tid)
+
+    def repair_formats(self, ids=None):
+        """Чинит файлы, где за mp3-тегом спрятан AAC/Opus (браузер их не открывает: «Не удалось воспроизвести»).
+        Тег отрезается, расширение становится настоящим. Звук не перекодируется. Возвращает id исправленных."""
+        rows = self.db.q("SELECT id, file FROM tracks" + (" WHERE id IN (%s)" % ",".join("?" * len(ids)) if ids else ""), tuple(ids or ()))
+        fixed = []
+        for r in rows:
+            path = self.audio_path(r)
+            if not path.lower().endswith(".mp3") or not os.path.isfile(path):
+                continue
+            found = tags.foreign_behind_id3(path)
+            if not found:
+                continue
+            skip, ext = found
+            new = unique_path(os.path.dirname(path), os.path.splitext(os.path.basename(path))[0] + "." + ext)
+            part = new + ".part"
+            try:
+                tags.strip_prefix(path, part, skip)
+                os.replace(part, new)
+            except OSError:
+                self._rm(part)
+                continue
+            self.db.update_track(r["id"], file=new if os.path.isabs(r["file"]) else os.path.relpath(new, config.MUSIC))
+            self._rm(path)  # на Windows играющий файл не удалить — останется лишним, но в библиотеке уже новый
+            fixed.append(r["id"])
+        return fixed
 
     def cleanup_leftovers(self):
         for folder in (config.MUSIC, config.TMP):
