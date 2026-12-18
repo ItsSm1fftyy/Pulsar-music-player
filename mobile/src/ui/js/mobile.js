@@ -16,6 +16,7 @@ import * as fxpanel from './fxpanel.js';
 import * as theme from './theme.js';
 import { toggleJobs } from './jobs.js';
 import * as api from './api.js';
+import { mountWave } from './record.js';
 import { t as T } from './i18n.js';
 
 const native = Capacitor.isNativePlatform();
@@ -133,6 +134,22 @@ function arrange() {
 phone.addEventListener('change', arrange);
 arrange();
 
+// Главная: под значками сразу пластинка, поэтому поиск спрятан за значком слева, рядом статистика.
+const iconBtn = (ic, label, onclick) => h('button', { class: 'icon-btn', type: 'button', 'aria-label': label, title: label, html: icon(ic), onclick });
+$('#top').prepend(h('div', { class: 'm-top' },
+  iconBtn('search', T('Найти в библиотеке'), () => { setSearch(true); search.focus(); }),
+  iconBtn('stats', T('Статистика'), () => { location.hash = '#/stats'; })));
+const setSearch = (on) => body.classList.toggle('m-search', on);
+const syncSearch = () => setSearch(!!search.value || document.activeElement === search);
+search.addEventListener('input', syncSearch);
+search.addEventListener('blur', () => setTimeout(syncSearch, 150));   // кнопка очистки успевает вернуть фокус
+const view = $('#view');
+const syncTop = () => body.classList.toggle('m-scrolled', view.scrollTop > 24);
+view.addEventListener('scroll', syncTop, { passive: true });
+function syncHome() { body.classList.toggle('m-home', routeNow() === 'library'); syncSearch(); syncTop(); }
+window.addEventListener('hashchange', syncHome);
+syncHome();
+
 // ---------------------------------------------------------------- клавиатура
 // Окно сжимается, когда выезжает клавиатура: тогда вкладки и мини-плеер прячутся (класс m-kb).
 let fullH = innerHeight;
@@ -145,11 +162,9 @@ addEventListener('resize', () => {
 const bar = $('#bar');
 body.classList.add('m-idle');   // пока ничего не выбрано, мини-плеер не занимает место
 bus.on('track', (t) => body.classList.toggle('m-idle', !t));
-let shownPx = -1;
-bus.on('frame', (t, d) => {   // тонкая полоса прогресса по нижнему краю мини-плеера
-  const f = d > 0 && isFinite(d) ? Math.min(1, t / d) : 0, px = Math.round(f * 500);
-  if (px !== shownPx) { shownPx = px; bar.style.setProperty('--prog', f.toFixed(4)); }
-});
+const miniWave = h('canvas', { id: 'mini-wave', 'aria-hidden': 'true' });   // прогресс: маленькая полоса по громкости трека
+$('#bar .now').after(miniWave);
+mountWave(miniWave, { step: 4, bar: 2 });
 
 // ---------------------------------------------------------------- «Сейчас играет»: обложка или текст
 const np = $('#np');
@@ -340,6 +355,7 @@ function goBack() {
   if (anySheet()) { closeSheets(); return true; }
   if (isOpen('#settings.open') || isOpen('#np.open') || isOpen('#side.open')) { escape(); return true; }
   const r = routeNow();
+  if (r === 'library' && body.classList.contains('m-search')) { $('#search-clear').click(); search.blur(); setSearch(false); return true; }
   if (r.startsWith('pl/')) { location.replace('#/playlists'); return true; }
   // профиль и альбом открывают из поиска, волны или друг из друга: возвращаемся туда, откуда пришли
   if (/^(artist|scset)\//.test(r)) { if (history.length > 1) history.back(); else location.replace('#/sc'); return true; }

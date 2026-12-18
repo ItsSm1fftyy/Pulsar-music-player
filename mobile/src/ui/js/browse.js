@@ -1,4 +1,5 @@
 // Новая музыка: «Моя волна», страница исполнителя и общий список треков, которые слушают без скачивания.
+import { mountRecord } from './record.js';
 import { get, post } from './api.js';
 import { S } from './store.js';
 import * as player from './player.js';
@@ -71,13 +72,14 @@ export function showWave() {
   const view = clearView();
   const page = h('div', { class: 'page wave-page' });
   const listHost = h('div', {});
+  const rec = h('div', { class: 'rec-host' });
   const hero = h('div', { class: 'wave-hero' },
-    h('div', { class: 'wave-orb beat beat-pulse', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')),
     h('div', { class: 'wave-txt' }, h('h1', {}, T('Моя волна')),
       h('p', {}, T('Похожие на ваши треки с SoundCloud, которых нет в библиотеке и которые вы ещё не слушали. Играют сразу, без скачивания. Понравилось — нажмите «Скачать».')),
       h('div', { class: 'head-actions' },
         h('button', { class: 'btn primary', onclick: () => player.playWave(), html: icon('play') + T('Слушать волну') }),
-        h('button', { class: 'btn', onclick: () => refresh(true), html: icon('refresh') + T('Другая подборка') }))));
+        h('button', { class: 'btn', onclick: () => refresh(true), html: icon('refresh') + T('Другая подборка') }))), rec);
+  mountRecord(rec);
   page.append(hero, listHost);
   view.append(page);
 
@@ -239,10 +241,10 @@ function fmtLong(s) { const m = Math.round(s / 60); return m < 60 ? T('{m} ми�
 
 // ============================================================ главная: «Новое для вас»
 export function newForYou(section) {
-  const host = h('div', { class: 'scroller tiles nfy' });
-  const box = section(T('Новое для вас'), host, h('button', { class: 'btn sm', onclick: () => go('wave'), html: T('Вся подборка') + icon('chevron') }));
+  const host = h('div', { class: 'tiles-row nfy' });
+  const box = section(T('Новое для вас'), host, h('button', { class: 'link-btn', type: 'button', onclick: () => go('wave'), html: T('Вся подборка') + icon('chevron') }));
   const paint = () => {
-    const list = remote.WAVE.list.filter((t) => !remote.isHeard(t)).slice(0, 14);
+    const list = remote.WAVE.list.filter((t) => !remote.isHeard(t)).slice(0, 6);
     box.hidden = !list.length;
     host.replaceChildren(...list.map((t) => {
       const c = h('div', { class: 'cover tile-cover', style: { '--cv': hashColor(t.sc_id) } });
