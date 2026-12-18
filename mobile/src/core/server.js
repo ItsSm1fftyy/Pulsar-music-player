@@ -1,13 +1,16 @@
 // «Сервер» внутри приложения: те же адреса /api/…, что у Python-сервера на ПК, но вызываются
 // прямо из интерфейса, без сети. Так интерфейс почти не пришлось менять (см. ui/js/api.js).
 import { P } from './platform.js';
-import { VERSION, AUDIO_EXT, COVERS, MUSIC, TMP, LYRICS, splitPath } from './config.js';
+import { VERSION, AUDIO_EXT, COVERS, MUSIC, TMP, LYRICS, PREVIEW, WALLPAPERS, THUMBS, splitPath } from './config.js';
 import { DB, normalizeFx } from './db.js';
 import { Settings } from './settings.js';
 import { Jobs } from './jobs.js';
 import { Library, UserError, sanitize, uniquePath } from './library.js';
 import * as sc from './sc.js';
 import * as lyrics from './lyrics.js';
+import * as stats from './stats.js';
+import * as discover from './discover.js';
+import * as tags from './tags.js';
 import { T } from '../i18n/index.js';
 
 export class ApiError extends Error {
@@ -24,13 +27,13 @@ export const app = {
   settings: null,
   jobs: null,
   lib: null,
-  bgExt: null,
+  wps: new Map(),   // обои: номер → { id, kind, ext, size, thumb }
 };
 
 export function init() {
   if (!app.ready) {
     app.ready = (async () => {
-      for (const d of [MUSIC, COVERS, LYRICS, TMP]) await P.fs.mkdir(d);
+      for (const d of [MUSIC, COVERS, LYRICS, TMP, PREVIEW, WALLPAPERS, THUMBS]) await P.fs.mkdir(d);
       app.settings = new Settings();
       await app.settings.load();
       app.db = new DB();
@@ -38,8 +41,7 @@ export function init() {
       app.jobs = new Jobs(() => Math.max(1, Math.min(4, Math.trunc(Number(app.settings.get('concurrency', 2)) || 2))));
       app.lib = new Library(app.db, app.settings, app.jobs);
       await app.lib.cleanupLeftovers();
-      app.bgExt = null;
-      for (const ext of ['gif', 'png', 'jpg', 'webp']) if (await P.fs.exists('background.' + ext)) { app.bgExt = ext; break; }
+      await loadWallpapers();
     })();
   }
   return app.ready;
@@ -54,11 +56,20 @@ export function reset() { app.ready = null; }
 // ---------------------------------------------------------------- адреса файлов для <audio>, <img>, CSS
 export function audioUrl(id) {
   const t = app.db && app.db.tracks.get(Number(id));
+  if (t) app.lib.lyricsOnPlay(t.id);
   return t ? P.mediaUrl(`${MUSIC}/${t.file}`) : '';
 }
 export const coverUrl = (t, small = false) => P.mediaUrl(`${COVERS}/${t.id}${small && t.cover >= 2 ? '_s' : ''}.jpg`) + `?v=${t.cover}`;
 export const rawCoverUrl = (t) => P.mediaUrl(`${COVERS}/${t.id}.jpg`) + `?v=${t.cover}`;
-export const backgroundUrl = (ver) => (app.bgExt ? P.mediaUrl(`background.${app.bgExt}`) + `?v=${ver}` : '');
+export function wallpaperUrl(id, thumb = false) {
+  const w = app.wps.get(id);
+  return !w ? '' : P.mediaUrl(thumb ? `${THUMBS}/${id}.jpg` : `${WALLPAPERS}/${id}.${w.ext}`);
+}
+// Трек «на пробу»: адрес, если он уже загружен, иначе пустая строка (загружает /api/sc/preview)
+export function previewUrl(scId) {
+  const rel = app.lib && app.lib.previews.ready(scId);
+  return rel ? P.mediaUrl(rel) : '';
+}
 
 // ---------------------------------------------------------------- вызов
 async function toBytes(body) {
@@ -153,25 +164,70 @@ route('PUT', '/api/cover/(\\d+)', async ({ args: [tid], q, body }) => {
   return { ok: true };
 });
 
-route('PUT', '/api/background', async ({ body }) => {
+// Галерея обоев: wallpapers/<вид>-<номер>.<расширение>, вид (photo или gif) определяется по самому файлу.
+// Миниатюры (первый кадр 320 px) делает интерфейс: без них большой GIF в галерее раскодировался бы целиком.
+const WP_EXT = ['gif', 'png', 'jpg', 'webp'];
+const WP_FILE = /^((photo|gif)-[a-z0-9]{1,24})\.(gif|png|jpg|webp)$/;
+
+async function loadWallpapers() {
+  // фон прежней версии был один и лежал в корне: переносим в галерею
+  for (const ext of WP_EXT) {
+    const id = ext === 'gif' ? 'gif-legacy' : 'photo-legacy', to = `${WALLPAPERS}/${id}.${ext}`;
+    if (await P.fs.exists('background.' + ext) && !(await P.fs.exists(to))) await P.fs.rename('background.' + ext, to);
+  }
+  const thumbs = new Set(await P.fs.list(THUMBS));
+  app.wps.clear();
+  for (const n of await P.fs.list(WALLPAPERS)) {
+    const m = WP_FILE.exec(n);
+    if (m) app.wps.set(m[1], { id: m[1], kind: m[2], ext: m[3], size: await P.fs.size(`${WALLPAPERS}/${n}`), thumb: thumbs.has(m[1] + '.jpg') });
+  }
+}
+
+function sniffImage(b) {
+  const s = (a, z) => String.fromCharCode(...b.subarray(a, z));
+  if (s(0, 4) === 'GIF8') return ['gif', 'gif'];
+  if (s(0, 4) === '\x89PNG') return ['png', 'photo'];
+  if (s(0, 3) === '\xff\xd8\xff') return ['jpg', 'photo'];
+  if (s(0, 4) === 'RIFF' && s(8, 12) === 'WEBP') return ['webp', s(12, 4096).includes('ANIM') ? 'gif' : 'photo'];
+  return null;
+}
+
+function wpOr404(id) {
+  const w = app.wps.get(id);
+  if (!w) throw new ApiError(T('Нет таких обоев'), 404);
+  return w;
+}
+// время загрузки зашито в номер (миллисекунды); у перенесённых из старой версии его нет, они в конце
+const wpTime = (id) => { const tail = id.split('-')[1]; return tail === 'legacy' || tail.length < 5 ? 0 : parseInt(tail.slice(0, -4), 16); };
+
+route('GET', '/api/wallpapers', () => ({ items: [...app.wps.values()].sort((a, b) => wpTime(b.id) - wpTime(a.id)) }));
+
+route('PUT', '/api/wallpapers', async ({ body }) => {
   const data = await toBytes(body);
   if (data.length > 40000000) throw new ApiError(T('Слишком большой запрос'), 413);
-  const h = String.fromCharCode(...data.subarray(0, 12));
-  let ext;
-  if (h.startsWith('GIF8')) ext = 'gif';
-  else if (h.startsWith('\x89PNG')) ext = 'png';
-  else if (h.startsWith('RIFF') && h.slice(8, 12) === 'WEBP') ext = 'webp';
-  else if (h.startsWith('\xff\xd8\xff')) ext = 'jpg';
-  else throw new ApiError(T('Нужна картинка: GIF, PNG, JPG или WebP'));
-  if (app.bgExt) await P.fs.remove('background.' + app.bgExt);
-  await P.fs.write('background.' + ext, data);
-  app.bgExt = ext;
-  return { ok: true, type: ext, size: data.length };
+  const t = sniffImage(data);
+  if (!t) throw new ApiError(T('Нужна картинка: GIF, PNG, JPG или WebP'));
+  const [ext, kind] = t;
+  const id = `${kind}-${Date.now().toString(16)}${Math.floor(Math.random() * 65536).toString(16).padStart(4, '0')}`;
+  await P.fs.write(`${WALLPAPERS}/${id}.${ext}`, data);
+  const w = { id, kind, ext, size: data.length, thumb: false };
+  app.wps.set(id, w);
+  return w;
 });
 
-route('DELETE', '/api/background', async () => {
-  if (app.bgExt) await P.fs.remove('background.' + app.bgExt);
-  app.bgExt = null;
+route('DELETE', '/api/wallpapers/([a-z0-9-]+)', async ({ args: [id] }) => {
+  const w = wpOr404(id);
+  app.wps.delete(id);
+  await P.fs.remove(`${WALLPAPERS}/${id}.${w.ext}`);
+  await P.fs.remove(`${THUMBS}/${id}.jpg`);
+  return { ok: true };
+});
+
+route('PUT', '/api/wallpapers/([a-z0-9-]+)/thumb', async ({ args: [id], body }) => {
+  const w = wpOr404(id), data = await toBytes(body);
+  if (data.length > 600000 || String.fromCharCode(...data.subarray(0, 3)) !== '\xff\xd8\xff') throw new ApiError(T('Нужен JPEG'));
+  await P.fs.write(`${THUMBS}/${id}.jpg`, data);
+  w.thumb = true;
   return { ok: true };
 });
 
@@ -185,9 +241,12 @@ export async function upload(file, onProgress) {
   const name = String(file.name || 'track.mp3').split(/[\\/]/).pop();
   const { stem, ext } = splitPath(name);
   if (!AUDIO_EXT.has(ext)) throw new ApiError(T('Формат {0} не поддерживается', ext || T('без расширения')), 415);
-  const bytes = await toBytes(file);
+  let bytes = await toBytes(file);
   if (!bytes.length) throw new ApiError(T('Пустой файл'));
-  const dest = await uniquePath(MUSIC, sanitize(stem, 140) + ext);
+  const info = tags.readTags(bytes, name);
+  const wrong = ext === '.mp3' ? tags.foreignBehindId3(bytes) : null;   // за mp3-тегом спрятан AAC: такой файл не играет
+  if (wrong) bytes = bytes.subarray(wrong.skip);
+  const dest = await uniquePath(MUSIC, sanitize(stem, 140) + (wrong ? wrong.ext : ext));
   const part = dest + '.part';
   const CH = 2 << 20;
   try {
@@ -201,7 +260,7 @@ export async function upload(file, onProgress) {
     await P.fs.remove(part);
     throw e;
   }
-  const [tr] = await app.lib.importBytes(dest, bytes);
+  const [tr] = await app.lib.importBytes(dest, bytes, wrong ? info : null);
   if (app.settings.get('auto_lyrics', true)) app.lib.queueLyrics(tr.id);
   return { track: app.db.publicTrack(tr.id) };
 }
@@ -232,7 +291,48 @@ route('DELETE', '/api/tracks/(\\d+)', async ({ args: [tid], q }) => {
   return { ok: true };
 });
 
+// ================================================================ воспроизведение, история и статистика
+route('GET', '/api/audio/(\\d+)/check', async ({ args: [tid] }) => {
+  // плеер не смог открыть трек: что с файлом. Чужой формат под видом mp3 сразу чиним.
+  const tr = trackOr404(tid), rel = `${MUSIC}/${tr.file}`, size = await P.fs.size(rel);
+  if (size < 0) return { exists: false, sc: !!tr.sc_id };
+  if (await app.lib.repairFormat(tr.id)) return { exists: true, fixed: true };
+  const b = size ? await P.fs.read(rel) : null, real = b && tags.sniffExt(b);
+  return { exists: true, fixed: false, size, ext: splitPath(tr.file).ext.slice(1), real: real ? real.slice(1) : null, sc: !!tr.sc_id };
+});
+
+route('POST', '/api/tracks/(\\d+)/redownload', ({ args: [tid] }) => { trackOr404(tid); return { job: app.lib.redownload(Number(tid)).id }; });
+
+route('POST', '/api/log/playback', ({ body }) => { console.warn('Воспроизведение:', JSON.stringify(json(body)).slice(0, 400)); return { ok: true }; });
+
+// Плеер сообщает, что трек отзвучал: сколько секунд и откуда его включили
+route('POST', '/api/history', ({ body }) => {
+  const d = json(body), n = (v) => Math.max(0, Number(v) || 0), str = (v, max) => String(v || '').slice(0, max);
+  const secs = Math.min(6 * 3600, n(d.secs)), nowTs = Math.floor(Date.now() / 1000);
+  if (secs < 5) return { ok: false };
+  app.db.addHistory({ ts: Math.min(Math.trunc(n(d.ts)) || nowTs, nowTs), tid: isNum(d.tid) && app.db.track(d.tid) ? d.tid : null, sc_id: str(d.sc_id, 40) || null,
+    title: str(d.title, 300), artist: str(d.artist, 200), cover: str(d.cover, 500), secs: Math.round(secs * 10) / 10, dur: Math.round(n(d.dur) * 10) / 10, ctx: str(d.ctx, 40) });
+  return { ok: true };
+});
+
+route('GET', '/api/stats', ({ q }) => stats.compute(app.db, q.range in stats.RANGES ? q.range : 'month'));
+
 // ================================================================ тексты
+// Текст для трека, которого нет в библиотеке
+const lookups = new Map();
+route('GET', '/api/lyrics/lookup', async ({ q }) => {
+  const title = (q.title || '').trim(), artist = (q.artist || '').trim(), dur = Number(q.duration) || 0;
+  if (!title) throw new ApiError(T('Нет названия'));
+  const key = `${title}|${artist}|${Math.round(dur)}`.toLowerCase();
+  if (!lookups.has(key)) {
+    const res = await lyrics.find(title, artist, '', dur, '', !!app.settings.get('lyrics_more', true));
+    lookups.set(key, { kind: res.kind, text: res.text || '', match: res.match || '', rec_dur: res.duration || 0,
+      scale: res.kind === 'none' ? 1 : lyrics.autoScale(title, dur, res.duration) });
+    while (lookups.size > 40) lookups.delete(lookups.keys().next().value);
+  }
+  return lookups.get(key);
+});
+
 route('GET', '/api/lyrics/(\\d+)', ({ args: [tid] }) => { trackOr404(tid); return app.lib.readLyrics(Number(tid)); });
 
 route('PUT', '/api/lyrics/(\\d+)', async ({ args: [tid], body }) => {
@@ -320,6 +420,54 @@ route('POST', '/api/sc/import', ({ body }) => {
   if (!url) throw new ApiError(T('Вставьте ссылку на плейлист'));
   const pid = d.playlist_id;
   return { job: app.lib.enqueueImport(url, d.name || null, pid !== null && pid !== undefined ? int(pid) : null).id };
+});
+
+// ---- слушать без скачивания, «Моя волна», профили
+route('POST', '/api/sc/preview', async ({ body }) => {
+  const d = json(body), id = String(d.sc_id || '');
+  if (!/^\d+$/.test(id)) throw new ApiError(T('Не указан трек'));
+  if (d.again) await app.lib.previews.drop(id);
+  await app.lib.previews.get(id);
+  return { ok: true };
+});
+
+route('GET', '/api/wave', async ({ q }) => ({ tracks: await discover.wave(app.db, clamp(int(q.n, 20), 1, 40)) }));
+
+route('POST', '/api/wave/heard', ({ body }) => {
+  const d = json(body), id = String(d.sc_id || '');
+  if (!/^\d+$/.test(id)) throw new ApiError(T('Не указан трек'));
+  app.db.markHeard(id, String(d.artist || ''), d.dislike ? -1 : 0);
+  return { ok: true };
+});
+
+route('POST', '/api/wave/reset', ({ body }) => ({ cleared: app.db.resetHeard(!!json(body).dislikes) }));
+
+route('GET', '/api/sc/users', async ({ q }) => {
+  const s = (q.q || '').trim();
+  if (!s) throw new ApiError(T('Пустой запрос'));
+  return { results: await sc.searchUsers(s, clamp(int(q.limit, 12), 1, 30)) };
+});
+
+route('GET', '/api/sc/user/(\\d+)', async ({ args: [uid] }) => {
+  const [user, top] = await Promise.all([sc.userFull(uid), sc.userTracks(uid, 'toptracks')]);
+  return { user, tracks: discover.tracksView(app.db, top.length ? top : await sc.userTracks(uid, 'tracks')) };
+});
+
+// Вкладки профиля. Ошибка одной вкладки (например, скрытые лайки) не ломает страницу.
+route('GET', '/api/sc/user/(\\d+)/(tracks|popular|albums|playlists|reposts|likes|related)', async ({ args: [uid, tab] }) => {
+  const out = { tracks: [], sets: [], users: [], error: '' };
+  try {
+    if (tab === 'tracks' || tab === 'popular') out.tracks = discover.tracksView(app.db, await sc.userTracks(uid, tab === 'popular' ? 'toptracks' : 'tracks'));
+    else if (tab === 'albums' || tab === 'playlists') out.sets = await sc.userSets(uid, tab);
+    else if (tab === 'related') out.users = await sc.relatedUsers(uid);
+    else { const r = await sc.userMixed(uid, tab); out.tracks = discover.tracksView(app.db, r.tracks); out.sets = r.sets; }
+  } catch (e) { if (!(e instanceof sc.SCError)) throw e; out.error = e.message; }
+  return out;
+});
+
+route('GET', '/api/sc/playlist/(\\d+)', async ({ args: [pid] }) => {
+  const { info, tracks } = await sc.playlist(pid);
+  return { set: info, tracks: discover.tracksView(app.db, tracks) };
 });
 
 // ================================================================ плейлисты

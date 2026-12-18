@@ -180,7 +180,7 @@ function handler(req, res) {
     return OVH[key] ? out(200, { lyrics: OVH[key] }) : out(404, { error: 'No lyrics found' });
   }
   // ---- SoundCloud API
-  if (/^\/(search|resolve|tracks|users|media)/.test(p)) {
+  if (/^\/(search|resolve|tracks|users|media|stream|playlists)/.test(p)) {
     if (q.client_id !== CID.valid) return out(401, { error: 'bad client_id' });
     if (p === '/search/tracks') {
       if (CTL.search_fail) return out(500, { error: 'boom' });
@@ -206,6 +206,18 @@ function handler(req, res) {
       const items = m[1] === 'likes' ? [{ kind: 'like', track: db[1002] }] : [db[1001], db[1003]];
       return out(200, { collection: items, next_href: null });
     }
+    // ---- профиль исполнителя, похожее, плейлисты (версия 1.2)
+    if (/^\/tracks\/\d+\/related$/.test(p)) return out(200, { collection: [db[1003], db[1004], db[1005], db[1007]], next_href: null });
+    const user = { kind: 'user', id: 777, username: 'Aria Vale', permalink_url: 'https://soundcloud.com/aria-vale', avatar_url: `${base}/art/u-large.jpg`, followers_count: 1200, track_count: 2, playlist_count: 1, verified: true, description: 'bio' };
+    const set = (id, title, extra) => ({ kind: 'playlist', id, title, user, track_count: 2, duration: 12000, artwork_url: `${base}/art/1001-large.jpg`, permalink_url: `https://soundcloud.com/aria-vale/sets/${id}`, tracks: [db[1001], { id: 1003, kind: 'track' }], ...extra });
+    if (p === '/search/users') return out(200, { collection: [user], next_href: null });
+    if (p === '/users/777') return out(200, user);
+    if (p === '/users/777/toptracks') return out(200, { collection: [db[1003], db[1001]], next_href: null });
+    if (p === '/users/777/albums') return out(200, { collection: [set(51, 'Night Tapes', { set_type: 'album', is_album: true })], next_href: null });
+    if (p === '/users/777/playlists_without_albums') return out(200, { collection: [set(52, 'Mix')], next_href: null });
+    if (p === '/users/777/relatedartists') return out(200, { collection: [{ ...user, id: 778, username: 'Mono Tide' }], next_href: null });
+    if (p === '/stream/users/777/reposts') return out(200, { collection: [{ type: 'track-repost', track: db[1002] }, { type: 'playlist-repost', playlist: set(53, 'Repost set') }], next_href: null });
+    if ((m = /^\/playlists\/(\d+)$/.exec(p))) return m[1] === '52' ? out(200, set(52, 'Mix')) : out(404, {});
     if ((m = /^\/media\/(\d+)\/(progressive|hls|abr|aac96|aac160)$/.exec(p))) {
       if (q.track_authorization !== `auth${m[1]}`) return out(401, { error: 'auth' });
       if (m[2] === 'abr') return out(404, { error: 'nf' });

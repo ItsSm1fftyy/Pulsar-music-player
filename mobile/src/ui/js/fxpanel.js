@@ -5,7 +5,7 @@ import { $, h, icon, bus, debounce, clamp, fmtTime, toast } from './util.js';
 import { modal } from './ui.js';
 import { current } from './theme.js';
 import * as fx from './audiofx.js';
-import { T } from '../../i18n/index.js';
+import { t as T, DS } from './i18n.js';
 
 let setCfg = () => {}, refreshRows = () => {};
 let eqEl = null, fxEl = null, spEl = null, eqUi = null, spUi = null;
@@ -52,7 +52,7 @@ const hasSpeed = (f) => !!f && (Math.abs((f.rate || 1) - 1) > 0.004 || (f.reverb
 export const fxLabel = (f) => {
   if (!f) return '';
   const parts = [];
-  if (Math.abs((f.rate || 1) - 1) > 0.004) parts.push('×' + String(+f.rate.toFixed(2)).replace('.', ','));
+  if (Math.abs((f.rate || 1) - 1) > 0.004) parts.push('×' + String(+f.rate.toFixed(2)).replace('.', DS));
   if (f.reverb > 0) parts.push(T('реверб'));
   if (f.eq) parts.push(T('свой экв.'));
   if (f.space) parts.push(T('пространство'));
@@ -62,7 +62,7 @@ function paintChip() {
   const t = S.cur, f = t && t.fx, chip = $('#fx-chip'), b = $('#b-fx');
   if (!chip) return;
   const sp = hasSpeed(f);
-  chip.hidden = !sp; chip.textContent = sp ? (Math.abs(f.rate - 1) > 0.004 ? '×' + String(+f.rate.toFixed(2)).replace('.', ',') : T('эфф.')) : '';
+  chip.hidden = !sp; chip.textContent = sp ? (Math.abs(f.rate - 1) > 0.004 ? '×' + String(+f.rate.toFixed(2)).replace('.', DS) : T('эфф.')) : '';
   b.classList.toggle('has', sp);
   const eq = $('#b-eq'); if (eq) { eq.classList.toggle('has', fx.eqActive()); eq.classList.toggle('own', fx.eqOwn()); }
   const sb = $('#b-sp'); if (sb) { sb.classList.toggle('has', fx.spaceActive()); sb.classList.toggle('own', fx.spaceOwn()); }
@@ -143,7 +143,7 @@ function buildEq() {
     const c = fx.eqState(), g = fx.eqGains(), t = S.cur;
     onSw.setAttribute('aria-checked', String(c.on)); eqEl.classList.toggle('off', !c.on);
     [...scope.children].forEach((b) => { b.classList.toggle('on', (b.dataset.v === 'own') === c.own); b.disabled = !t && b.dataset.v === 'own'; });
-    scopeNote.textContent = c.own ? T('Сохранено у трека «{0}»: включится само, когда он заиграет. У остальных треков общий эквалайзер.', t ? t.title : '')
+    scopeNote.textContent = c.own ? T('Сохранено у трека «{title}»: включится само, когда он заиграет. У остальных треков общий эквалайзер.', { title: t ? t.title : '' })
       : T('Общая настройка. Треки со своим эквалайзером играют со своим.');
     vb.forEach((b, i) => b.set(g[i]));
     [...chips.children].forEach((b) => b.classList.toggle('on', b.dataset.k === c.preset));
@@ -200,7 +200,7 @@ function setOwn(own) {
   if (own) {
     const c = fx.eqState();
     saveTrackEq(t, { on: true, preset: c.preset, gains: fx.eqGains(), pre: c.pre, bass: c.bass });
-    toast(T('Эквалайзер сохранён для трека «') + t.title + '»', 'ok');
+    toast(T('Эквалайзер сохранён для трека «{title}»', { title: t.title }), 'ok');
   } else {
     saveTrackEq(t, undefined);
     toast(T('У трека снова общий эквалайзер'));
@@ -255,7 +255,9 @@ export function normalizeFx(d) {
   const sp = d.space && typeof d.space === 'object' ? d.space : null;
   if (Math.abs(rate - 1) < 0.005 && reverb < 0.01 && !eq && !sp) return null;
   const out = { rate, pitch: d.pitch !== false, reverb };
-  if (sp) out.space = { width: clamp(Number(sp.width) || 0, 0, 1), echo: clamp(Number(sp.echo) || 0, 0, 1), echoTime: clamp(Number(sp.echoTime) || 0.32, 0.05, 1), orbit: clamp(Number(sp.orbit) || 0, 0, 1), orbitSec: clamp(Number(sp.orbitSec) || 8, 2, 30) };
+  if (sp) out.space = { width: clamp(Number(sp.width) || 0, 0, 1), echo: clamp(Number(sp.echo) || 0, 0, 1), echoTime: clamp(Number(sp.echoTime) || 0.32, 0.05, 1), orbit: clamp(Number(sp.orbit) || 0, 0, 1), orbitSec: clamp(Number(sp.orbitSec) || 8, 2, 30),
+    place: !!sp.place, x: clamp(Number(sp.x) || 0, -1, 1), z: clamp(sp.z == null ? -0.7 : Number(sp.z) || 0, -1, 1) };
+  if (out.space && out.space.width + out.space.echo + out.space.orbit < 0.005 && !out.space.place) delete out.space;
   if (eq) out.eq = { on: eq.on !== false, gains: eq.gains.map((v) => clamp(Number(v) || 0, -12, 12)), pre: clamp(Number(eq.pre) || 0, -12, 12), bass: clamp(Number(eq.bass) || 0, 0, 30), preset: eq.preset || 'custom' };
   return out;
 }
@@ -295,11 +297,11 @@ export function fxControls(t) {
     const c = cur(), semis = 12 * Math.log2(c.rate || 1), dur = t.duration || 0;
     if (!dragging) { rate.value = String(c.rate); rev.value = String(Math.round((c.reverb || 0) * 100)); }
     rate.style.setProperty('--p', ((c.rate - 0.5) / 1.5) * 100 + '%'); rev.style.setProperty('--p', (c.reverb || 0) * 100 + '%');
-    rateVal.textContent = '×' + c.rate.toFixed(2).replace('.', ',');
+    rateVal.textContent = '×' + c.rate.toFixed(2).replace('.', DS);
     revVal.textContent = Math.round((c.reverb || 0) * 100) + '%';
     pitchSw.setAttribute('aria-checked', String(pitch));
     info.textContent = Math.abs(c.rate - 1) < 0.005 ? (c.reverb > 0 ? T('Темп и тон как в оригинале, добавлена реверберация.') : T('Звучит как в оригинале.'))
-      : T('{0}Трек будет идти {1} вместо {2}.', pitch ? T('Тон {0} на {1} полутона. ', semis > 0 ? T('выше') : T('ниже'), Math.abs(semis).toFixed(1).replace('.', ',')) : T('Тон не меняется, меняется только темп. '), fmtTime(dur / c.rate), fmtTime(dur));
+      : (pitch ? T(semis > 0 ? 'Тон выше на {n} полутона. ' : 'Тон ниже на {n} полутона. ', { n: Math.abs(semis).toFixed(1).replace('.', DS) }) : T('Тон не меняется, меняется только темп. ')) + T('Трек будет идти {a} вместо {b}.', { a: fmtTime(dur / c.rate), b: fmtTime(dur) });
     const act = FX_PRESETS.findIndex(([, p]) => Math.abs(p.rate - c.rate) < 0.005 && Math.abs(p.reverb - (c.reverb || 0)) < 0.01);
     [...chips.children].forEach((b, i) => b.classList.toggle('on', i === act));
   };
@@ -332,14 +334,14 @@ export function openFxModal(t) {
 
 // ================================================================ пространство: ширина, эхо, звук по кругу
 export const SP_PRESETS = [
-  ['off', T('Выкл'), { width: 0, echo: 0, orbit: 0 }],
+  ['off', T('Выкл'), { width: 0, echo: 0, orbit: 0, place: false }],
   ['wide', T('Широкая сцена'), { width: 0.7, echo: 0, orbit: 0 }],
   ['8d', T('8D (по кругу)'), { width: 0.25, echo: 0, orbit: 0.9, orbitSec: 8 }],
   ['echo', T('Эхо в горах'), { width: 0.2, echo: 0.5, echoTime: 0.45, orbit: 0 }],
   ['hall', T('Стадион'), { width: 0.6, echo: 0.3, echoTime: 0.22, orbit: 0 }],
   ['space', T('Космос'), { width: 0.8, echo: 0.35, echoTime: 0.6, orbit: 0.5, orbitSec: 14 }],
 ];
-const SP_SETTING = { width: 'spWidth', echo: 'spEcho', echoTime: 'spEchoTime', orbit: 'spOrbit', orbitSec: 'spOrbitSec' };
+const SP_SETTING = { width: 'spWidth', echo: 'spEcho', echoTime: 'spEchoTime', orbit: 'spOrbit', orbitSec: 'spOrbitSec', place: 'spPlace', x: 'spX', z: 'spZ' };
 
 export function toggleSp(force) {
   const on = force == null ? !spEl.classList.contains('open') : force;
@@ -363,11 +365,11 @@ function spSet(p) {
 function spOwn(own) {
   const t = S.cur; if (!t || own === fx.spaceOwn()) return;
   const cur = fx.spaceState();
-  const space = own ? { width: cur.width, echo: cur.echo, echoTime: cur.echoTime, orbit: cur.orbit, orbitSec: cur.orbitSec } : undefined;
-  if (own && cur.width + cur.echo + cur.orbit < 0.01) space.width = 0.01;  // чтобы трек получил своё пространство, даже если сейчас всё выключено
+  const space = own ? { width: cur.width, echo: cur.echo, echoTime: cur.echoTime, orbit: cur.orbit, orbitSec: cur.orbitSec, place: cur.place, x: cur.x, z: cur.z } : undefined;
+  if (own && cur.width + cur.echo + cur.orbit < 0.01 && !cur.place) space.width = 0.01;  // чтобы трек получил своё пространство, даже если сейчас всё выключено
   const next = normalizeFx({ ...(t.fx || { rate: 1, pitch: true, reverb: 0 }), space });
   updateTrack(t.id, { fx: next }, false); saveFx(t.id, next); fx.setTrack(t); refreshRows();
-  toast(own ? T('Пространство сохранено для трека «') + t.title + '»' : T('У трека снова общее пространство'), own ? 'ok' : '');
+  toast(own ? T('Пространство сохранено для трека «{title}»', { title: t.title }) : T('У трека снова общее пространство'), own ? 'ok' : '');
   if (spUi) spUi.paint(); paintChip();
 }
 
@@ -391,22 +393,25 @@ function buildSp() {
     slider(T('Эхо'), 0, 1, 0.01, () => S_().echo, (v) => spSet({ echo: v }), pct, T('Затухающие повторы звука')),
     slider(T('Задержка эха'), 0.05, 1, 0.01, () => S_().echoTime, (v) => spSet({ echoTime: v }), (v) => Math.round(v * 1000) + T(' мс')),
     slider(T('Звук по кругу (8D)'), 0, 1, 0.01, () => S_().orbit, (v) => spSet({ orbit: v }), pct, T('Звук вращается вокруг головы. Лучше всего слышно в наушниках.')),
-    slider(T('Один круг за'), 2, 30, 0.5, () => S_().orbitSec, (v) => spSet({ orbitSec: v }), (v) => String(v).replace('.', ',') + T(' с')),
+    slider(T('Один круг за'), 2, 30, 0.5, () => S_().orbitSec, (v) => spSet({ orbitSec: v }), (v) => String(v).replace('.', DS) + T(' с')),
   ];
+  const pad = sourcePad();
   const chips = h('div', { class: 'chips' });
   SP_PRESETS.forEach(([k, name, p]) => chips.append(h('button', { type: 'button', class: 'chip-btn', dataset: { k }, onclick: () => spSet({ echoTime: 0.32, orbitSec: 8, ...p }) }, name)));
   spEl.replaceChildren(
     h('header', {}, h('span', {}, T('Пространство')), h('span', { class: 'hd-r' }, h('button', { class: 'icon-btn sm', 'aria-label': T('Закрыть'), html: icon('close'), onclick: () => toggleSp(false) }))),
     scope, note, ...rows.map((r) => r.row),
+    pad.el,
     h('div', { class: 'pop-note soft' }, T('Пространственный звук слышен только в наушниках: динамики телефона стоят рядом, и разница между каналами пропадает. Звук по кругу в динамиках слышен как плавный переход слева направо.')),
     h('div', { class: 'pop-h' }, T('Готовые варианты')), chips);
   const paint = () => {
     const c = fx.spaceState(), t = S.cur;
     [...scope.children].forEach((b) => { b.classList.toggle('on', (b.dataset.v === 'own') === c.own); b.disabled = !t && b.dataset.v === 'own'; });
-    note.textContent = c.own ? T('Сохранено у трека «{0}»: включится само, когда он заиграет. У остальных треков общее пространство.', t ? t.title : '')
+    note.textContent = c.own ? T('Сохранено у трека «{title}»: включится само, когда он заиграет. У остальных треков общее пространство.', { title: t ? t.title : '' })
       : T('Общая настройка. Треки со своим пространством играют со своим.');
     rows.forEach((r) => r.paint());
-    const act = SP_PRESETS.find(([, , p]) => Math.abs((p.width || 0) - c.width) < 0.02 && Math.abs((p.echo || 0) - c.echo) < 0.02 && Math.abs((p.orbit || 0) - c.orbit) < 0.02);
+    pad.paint();
+    const act = SP_PRESETS.find(([, , p]) => Math.abs((p.width || 0) - c.width) < 0.02 && Math.abs((p.echo || 0) - c.echo) < 0.02 && Math.abs((p.orbit || 0) - c.orbit) < 0.02 && (p.place !== false || !c.place));
     [...chips.children].forEach((b) => b.classList.toggle('on', !!act && b.dataset.k === act[0]));
     spEl.classList.toggle('off', !fx.spaceActive());
   };
@@ -414,3 +419,63 @@ function buildSp() {
   paint();
 }
 bus.on('track', () => { if (spUi) spUi.paint(); });
+
+// ---- источник звука: точка вокруг головы. Тяните точку — звук будет слышен оттуда. При «по кругу» точка бежит по окружности.
+const NS = 'http://www.w3.org/2000/svg';
+const svgEl = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
+function sourcePad() {
+  const svg = svgEl('svg', { viewBox: '-1.25 -1.25 2.5 2.5', class: 'sp-pad', role: 'slider', 'aria-label': T('Положение источника звука') });
+  const ring = svgEl('circle', { cx: 0, cy: 0, r: 1, class: 'sp-ring' });
+  const path = svgEl('circle', { cx: 0, cy: 0, r: 0.68, class: 'sp-path' });
+  const cross = svgEl('path', { d: 'M-1 0H1M0 -1V1', class: 'sp-cross' });
+  const head = svgEl('g', { class: 'sp-head' });
+  head.append(svgEl('path', { d: 'M-.07 -.17L0 -.27L.07 -.17Z' }), svgEl('circle', { cx: 0, cy: 0, r: 0.17 }), svgEl('rect', { x: -0.21, y: -0.06, width: 0.05, height: 0.12, rx: 0.02 }), svgEl('rect', { x: 0.16, y: -0.06, width: 0.05, height: 0.12, rx: 0.02 }));
+  const trail = svgEl('circle', { cx: 0, cy: -0.7, r: 0.16, class: 'sp-glow' });
+  const dot = svgEl('circle', { cx: 0, cy: -0.7, r: 0.085, class: 'sp-dot' });
+  const lbl = (x, y, t) => { const e = svgEl('text', { x, y, class: 'sp-lbl', 'text-anchor': 'middle', 'dominant-baseline': 'middle' }); e.textContent = t; return e; };
+  svg.append(ring, cross, path, head, trail, dot, lbl(0, -1.13, T('спереди')), lbl(0, 1.14, T('сзади')), lbl(-1.15, 0, T('Л')), lbl(1.15, 0, T('П')));
+  const place = h('button', { type: 'button', class: 'switch', role: 'switch' });
+  const center = h('button', { type: 'button', class: 'btn sm', html: icon('target') + T('По центру') });
+  const info = h('div', { class: 'pop-note soft sp-info' });
+  const el = h('div', { class: 'sp-src' }, h('div', { class: 'pop-h' }, T('Источник звука')),
+    h('div', { class: 'sp-src-in' }, svg, h('div', { class: 'sp-side' },
+      h('label', { class: 'sp-sw' }, place, h('span', {}, T('Своё положение'))), info, center)));
+  const at = (e) => {
+    const r = svg.getBoundingClientRect(), k = 2.5 / r.width;
+    let x = (e.clientX - r.left) * k - 1.25, z = (e.clientY - r.top) * k - 1.25;
+    const d = Math.hypot(x, z); if (d > 1) { x /= d; z /= d; }
+    return { x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100 };
+  };
+  let drag = false;
+  svg.addEventListener('pointerdown', (e) => { drag = true; svg.setPointerCapture(e.pointerId); spSet({ place: true, ...at(e) }); });
+  svg.addEventListener('pointermove', (e) => { if (drag) spSet({ place: true, ...at(e) }); });
+  svg.addEventListener('pointerup', () => { drag = false; });
+  svg.addEventListener('keydown', (e) => {
+    const s = fx.spaceState(), d = 0.08, m = { ArrowLeft: [-d, 0], ArrowRight: [d, 0], ArrowUp: [0, -d], ArrowDown: [0, d] }[e.key];
+    if (!m) return; e.preventDefault();
+    spSet({ place: true, x: clamp(s.x + m[0], -1, 1), z: clamp(s.z + m[1], -1, 1) });
+  });
+  svg.setAttribute('tabindex', '0');
+  place.addEventListener('click', () => spSet({ place: !fx.spaceState().place }));
+  center.addEventListener('click', () => spSet({ place: false }));
+  let raf = 0;
+  const draw = () => {
+    raf = 0;
+    const s = fx.spaceState(), p = fx.sourceNow(), orbit = s.orbit > 0.005;
+    dot.setAttribute('cx', p.x.toFixed(3)); dot.setAttribute('cy', p.z.toFixed(3));
+    trail.setAttribute('cx', p.x.toFixed(3)); trail.setAttribute('cy', p.z.toFixed(3));
+    path.setAttribute('r', fx.orbitRadius(s).toFixed(3));
+    svg.classList.toggle('orbit', orbit); svg.classList.toggle('placed', s.place);
+    // пока звук идёт по кругу, точка бежит вместе с ним (только пока панель открыта)
+    if (orbit && spEl.classList.contains('open') && !document.hidden) raf = requestAnimationFrame(draw);
+  };
+  const paint = () => {
+    const s = fx.spaceState();
+    place.setAttribute('aria-checked', String(s.place));
+    const side = Math.abs(s.x) < 0.15 ? '' : s.x < 0 ? T('слева') : T('справа'), fb = Math.abs(s.z) < 0.15 ? '' : s.z < 0 ? T('спереди') : T('сзади');
+    info.textContent = s.orbit > 0.005 ? (s.place ? T('Звук идёт по кругу на расстоянии точки. Тяните точку ближе или дальше.') : T('Звук идёт по кругу. Тяните точку, чтобы поменять радиус.'))
+      : s.place ? ([fb, side].filter(Boolean).length ? T('Звук слышен {where}.', { where: [fb, side].filter(Boolean).join(T(' и ')) }) : T('Звук слышен прямо из центра.')) : T('Нажмите на схему или тяните точку: звук будет слышен оттуда.');
+    if (!raf) draw();
+  };
+  return { el, paint };
+}

@@ -4,7 +4,7 @@
 import { S } from './store.js';
 import { putBlob, rawCoverUrl } from './api.js';
 import { bus } from './util.js';
-import { T } from '../../i18n/index.js';
+import { t as T } from './i18n.js';
 
 const failed = new Set();
 let busy = false;

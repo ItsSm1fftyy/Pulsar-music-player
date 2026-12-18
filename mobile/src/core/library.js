@@ -4,6 +4,7 @@ import { MUSIC, COVERS, LYRICS, TMP, splitPath } from './config.js';
 import * as lyrics from './lyrics.js';
 import * as sc from './sc.js';
 import * as tags from './tags.js';
+import { Previews } from './discover.js';
 import { Cancelled } from './jobs.js';
 import { utf8 } from './bytes.js';
 import { T } from '../i18n/index.js';
@@ -41,6 +42,8 @@ export class Library {
     this.settings = settings;
     this.jobs = jobs;
     this.expandCache = new Map();
+    this.previews = new Previews();
+    this.asked = new Set();   // треки, для которых фоновый поиск текста в этом запуске уже был
   }
 
   // ---------------------------------------------------------- пути (относительно папки данных)
@@ -65,11 +68,11 @@ export class Library {
 
   // ---------------------------------------------------------- свои файлы
   // rel — уже записанный файл в music/, bytes — его содержимое (теги читаются из памяти)
-  async importBytes(rel, bytes) {
+  async importBytes(rel, bytes, known = null) {
     const file = rel.slice(MUSIC.length + 1);
     const dupe = this.db.findDupe({ file });
     if (dupe) return [dupe, false];
-    const t = tags.readTags(bytes, file);
+    const t = known || tags.readTags(bytes, file);
     const [guessArtist, guessTitle] = tags.guessFromName(file);
     const tid = this.db.addTrack({ title: t.title || guessTitle, artist: t.artist || guessArtist, album: t.album,
       duration: t.duration, file, cover: 0, source: 'local' });
@@ -138,15 +141,24 @@ export class Library {
 
   async readLyrics(tid) {
     const p = await this.lyricsRel(tid);
-    if (!p) return { kind: 'none', text: '', match: '', rec_dur: 0, scale: 1 };
     const tr = this.db.track(tid) || {};
+    const state = tr.lyrics || '';   // '' — поиск ещё не закончился или не начинался
+    if (!p) return { kind: 'none', text: '', match: '', rec_dur: 0, scale: 1, state };
     return { kind: p.endsWith('.lrc') ? 'synced' : 'plain', text: (await P.fs.readText(p)) || '',
-      match: tr.lyr_match || '', rec_dur: tr.lyr_dur || 0, scale: tr.lyr_scale ?? 1 };
+      match: tr.lyr_match || '', rec_dur: tr.lyr_dur || 0, scale: tr.lyr_scale ?? 1, state };
+  }
+
+  // Трек включили, а текст к нему ещё не искали: ищем в фоне, один раз за запуск
+  lyricsOnPlay(tid) {
+    const tr = this.db.track(tid);
+    if (!tr || tr.lyrics || this.asked.has(tid) || !this.settings.get('auto_lyrics', true)) return;
+    this.queueLyrics(tid);
   }
 
   queueLyrics(tid) {
     const tr = this.db.track(tid);
     if (!tr) return null;
+    this.asked.add(tid);
     return this.jobs.add('lyrics', T('Текст: {0}', tr.title), async (job) => {
       job.stage = T('Ищу текст');
       const res = await this.findLyrics(tid, false);
@@ -207,9 +219,33 @@ export class Library {
     });
   }
 
-  async addSc(job, info, playlistId = null, pos = null) {
-    let dupe = this.db.findDupe({ scId: info.sc_id || null, scUrl: info.url || null });
+  // Файл пропал или испорчен: скачать заново из SoundCloud в ту же запись (лайки, плейлисты и текст остаются)
+  redownload(tid) {
+    const tr = this.db.track(tid);
+    if (!tr || !tr.sc_id) throw new UserError(T('Трек не из SoundCloud — скачать заново нельзя'));
+    const info = { sc_id: tr.sc_id, url: tr.sc_url || '', title: tr.title, artist: tr.artist || '', album: tr.album || '', cover_url: '' };
+    return this.jobs.add('download', T('Заново: {0}', tr.title), (job) => this.addSc(job, info, null, null, tid), { sc_id: tr.sc_id });
+  }
+
+  // Файл, где за mp3-тегом спрятан другой формат: тег отрезаем, расширение ставим настоящее. true, если исправлено.
+  async repairFormat(tid) {
+    const tr = this.db.track(tid), rel = tr && this.audioRel(tr);
+    if (!tr || !rel.toLowerCase().endsWith('.mp3')) return false;
+    const bytes = await P.fs.read(rel), found = bytes && tags.foreignBehindId3(bytes);
+    if (!found) return false;
+    const fixed = await uniquePath(MUSIC, splitPath(tr.file).stem + found.ext);
+    await P.fs.write(fixed + '.part', bytes.subarray(found.skip));
+    await P.fs.rename(fixed + '.part', fixed);
+    this.db.updateTrack(tid, { file: fixed.slice(MUSIC.length + 1) });
+    await P.fs.remove(rel);
+    return true;
+  }
+
+  async addSc(job, info, playlistId = null, pos = null, replace = null) {
+    const find = () => (replace === null ? this.db.findDupe({ scId: info.sc_id || null, scUrl: info.url || null }) : null);
+    let dupe = find();
     if (dupe) {
+      job.meta.dupe = true;
       if (playlistId !== null) this.db.playlistAdd(playlistId, dupe.id, pos);
       job.stage = T('Уже в библиотеке');
       return dupe.id;
@@ -245,8 +281,13 @@ export class Library {
     let ext;
     try {
       if (!(info.transcodings && info.transcodings.length) && !info.sc_id) throw new sc.SCError(T('нет данных о потоке'));
-      // теги пишутся в сам файл: ID3 у mp3, iTunes-теги у m4a
-      ext = await sc.download(info, part, { title, artist, album: info.album || '', cover: coverBig }, (f) => { job.progress = f; }, () => job.cancelled());
+      const heard = replace === null && info.sc_id ? this.previews.ready(info.sc_id) : null;
+      const bytes = heard && await P.fs.read(heard);
+      if (bytes && bytes.length) {   // трек уже слушали без скачивания: файл есть, сеть не нужна
+        job.stage = T('Из прослушанного');
+        ext = splitPath(heard).ext;
+        await P.fs.write(part, bytes);
+      } else ext = await sc.download(info, part, { title, artist, album: info.album || '', cover: coverBig }, (f) => { job.progress = f; }, () => job.cancelled());   // теги пишутся в сам файл
     } catch (e) {
       await P.fs.remove(part);
       throw e;
@@ -259,8 +300,16 @@ export class Library {
       const bytes = await P.fs.read(dest);
       dur = (bytes && tags.readTags(bytes, dest).duration) || dur;
     }
+    if (replace !== null) {
+      const old = this.db.track(replace);
+      if (!old) { await P.fs.remove(dest); return null; }
+      this.db.updateTrack(replace, { file: dest.slice(MUSIC.length + 1), duration: dur });
+      if (this.audioRel(old) !== dest) await P.fs.remove(this.audioRel(old));
+      job.stage = T('Готово: файл скачан заново');
+      return replace;
+    }
     let tid;
-    dupe = this.db.findDupe({ scId: info.sc_id || null, scUrl: info.url || null });
+    dupe = find();
     if (dupe) {   // тот же трек успел скачаться в другой задаче
       await P.fs.remove(dest);
       tid = dupe.id;
@@ -270,17 +319,9 @@ export class Library {
       if (coverBig) await this.writeCover(tid, coverBig, coverSmall);
     }
     if (playlistId !== null) this.db.playlistAdd(playlistId, tid, pos);
-    if (this.settings.get('auto_lyrics', true) && !dupe) {
-      job.stage = T('Ищу текст');
-      job.progress = null;
-      try {
-        const res = await this.findLyrics(tid, false);
-        job.stage = { synced: T('Готово, текст найден'), plain: T('Готово, текст без таймингов') }[res.kind] || T('Готово, текста нет');
-      } catch (e) {
-        if (!(e instanceof lyrics.LyricsError)) throw e;
-        job.stage = T('Готово, текст не найден (нет связи с LRCLIB)');
-      }
-    } else job.stage = T('Готово');
+    // текст ищет отдельная задача: слушать можно сразу, не дожидаясь поиска
+    if (this.settings.get('auto_lyrics', true) && !dupe) this.queueLyrics(tid);
+    job.stage = T('Готово');
     return tid;
   }
 
@@ -297,6 +338,7 @@ export class Library {
   async cleanupLeftovers() {
     try {
       for (const n of await P.fs.list(MUSIC)) if (n.endsWith('.part')) await P.fs.remove(`${MUSIC}/${n}`);
+      await this.previews.load();
       for (const n of await P.fs.list(TMP)) await P.fs.rmdir(`${TMP}/${n}`).catch(() => P.fs.remove(`${TMP}/${n}`));
     } catch (e) { /* не страшно */ }
   }

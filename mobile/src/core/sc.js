@@ -249,6 +249,74 @@ export async function expand(url) {
 // Свежие данные трека: токены потоков живут недолго
 export async function fresh(scId) { return normTrack(await api(`/tracks/${scId}`)); }
 
+// ---------------------------------------------------------------- открытие новой музыки: похожее, профили, альбомы
+const coll = async (path, params = {}) => ((await api(path, { limit: 40, linked_partitioning: 1, ...params })).collection || []).filter((x) => x && typeof x === 'object');
+const sized = (url, size) => (url || '').replace(/-(large|t200x200)\./, `-${size}.`);
+const small = (url) => sized(url, 't200x200'), big = (url) => sized(url, 't500x500');
+
+// Похожие треки, как в блоке «Related tracks» на сайте
+export async function related(scId, limit = 20) { return (await coll(`/tracks/${scId}/related`, { limit, linked_partitioning: null })).filter(isTrack).map(normTrack); }
+
+// Есть ли у трека поток, который умеет проиграть телефон
+export const streamable = (n) => plan(n.transcodings || []).length > 0 && n.policy !== 'SNIP' && n.policy !== 'BLOCK';
+
+export const normUser = (u) => ({ id: String(u.id), name: u.username || u.full_name || 'SoundCloud', avatar: small(u.avatar_url), followers: u.followers_count || 0,
+  tracks: u.track_count || 0, url: u.permalink_url || '', city: u.city || '' });
+const hasId = (u) => u.id !== null && u.id !== undefined;
+
+export async function searchUsers(q, limit = 12) { return (await coll('/search/users', { q, limit, linked_partitioning: null })).filter(hasId).map(normUser); }
+
+// Профиль целиком: шапка-баннер, описание, счётчики
+export async function userFull(uid) {
+  const u = await api(`/users/${uid}`);
+  const vis = (u.visuals && u.visuals.visuals) || [], badges = u.badges || {};
+  return { ...normUser(u), username: u.username || '', full_name: (u.full_name || '').trim(), avatar_big: big(u.avatar_url), banner: vis.length ? vis[0].visual_url || '' : '',
+    bio: (u.description || '').trim().slice(0, 4000), country: u.country_code || '', followings: u.followings_count || 0, playlists: u.playlist_count || 0,
+    likes: u.likes_count || u.public_favorites_count || 0, reposts: u.reposts_count || 0, verified: !!(u.verified || badges.verified),
+    pro: !!(badges.pro || badges.pro_unlimited), since: (u.created_at || '').slice(0, 4) };
+}
+
+const SET_TYPE = { album: 'Альбом', ep: 'EP', single: 'Сингл', compilation: 'Сборник' };
+
+// Альбом или плейлист SoundCloud: для полок и страницы плейлиста
+export function normSet(p) {
+  const user = p.user || {}, tracks = p.tracks || [];
+  const st = String(p.set_type || (p.is_album ? 'album' : '')).toLowerCase();
+  const date = p.release_date || p.published_at || p.display_date || p.created_at || '';
+  const art = p.artwork_url || (tracks.find((t) => t && t.artwork_url) || {}).artwork_url || user.avatar_url || '';
+  return { id: String(p.id), title: (p.title || T('Без названия')).trim(), cover: small(art), cover_big: big(art), count: p.track_count || tracks.length,
+    duration: (p.duration || 0) / 1000, year: date.slice(0, 4), likes: p.likes_count || 0, url: p.permalink_url || '', type: T(SET_TYPE[st] || 'Плейлист'),
+    album: st in SET_TYPE, artist: user.username || '', artist_id: String(user.id || ''), desc: (p.description || '').trim().slice(0, 2000) };
+}
+
+// Альбомы (albums) или плейлисты без альбомов (playlists)
+export async function userSets(uid, kind) { return (await coll(`/users/${uid}/${kind === 'albums' ? 'albums' : 'playlists_without_albums'}`)).filter(hasId).map(normSet); }
+
+// Репосты или лайки: вперемешку треки и плейлисты
+export async function userMixed(uid, kind) {
+  const tracks = [], sets = [];
+  for (const it of await coll(kind === 'reposts' ? `/stream/users/${uid}/reposts` : `/users/${uid}/likes`, { limit: 60 })) {
+    if (isTrack(it.track)) tracks.push(normTrack(it.track));
+    else if (it.playlist && hasId(it.playlist)) sets.push(normSet(it.playlist));
+  }
+  return { tracks, sets };
+}
+
+export async function relatedUsers(uid) {
+  try { return (await coll(`/users/${uid}/relatedartists`, { limit: 20 })).filter(hasId).map(normUser); } catch (e) { if (e instanceof SCError) return []; throw e; }
+}
+
+// Плейлист или альбом целиком, с треками
+export async function playlist(pid) {
+  const p = await api(`/playlists/${pid}`, { representation: 'full' });
+  return { info: normSet(p), tracks: (await hydrate(p.tracks || [])).filter(isTrack).map(normTrack) };
+}
+
+// Треки исполнителя: популярные (toptracks) или все по дате (tracks)
+export async function userTracks(uid, kind = 'toptracks', limit = 50) {
+  return (await coll(`/users/${uid}/${kind}`, { limit })).map((it) => ((it.kind || 'track') === 'track' ? it : it.track)).filter(isTrack).map(normTrack);
+}
+
 // ---------------------------------------------------------------- скачивание
 // (крупная, маленькая) — у SoundCloud размер задаётся суффиксом в имени
 // Крупная 500×500 и маленькая 300×300: на экране телефона точки в 2–3 раза плотнее, и прежняя 100×100 расплывалась
@@ -335,16 +403,26 @@ async function copyProgressive(url, rel, progress, cancelled) {
   if (got < 1024) throw new SCError(T('Слишком короткий файл'));
 }
 
+// Куски потока: качаются по несколько сразу, а записываются строго по порядку
+const AHEAD = 5;
+async function eachSegment(segs, write, progress, cancelled) {
+  const q = [];
+  let next = 0;
+  const fill = () => { while (q.length < AHEAD && next < segs.length) { const p = fetchBytes(segs[next++]); p.catch(() => {}); q.push(p); } };
+  for (let i = 0; i < segs.length; i++) {
+    if (cancelled && cancelled()) throw new Cancelled();
+    fill();
+    await write(await q.shift());
+    if (progress) progress(Math.min(0.99, (i + 1) / segs.length));
+  }
+}
+
 async function copyHls(url, rel, progress, cancelled) {
   const pl = await fetchText(url);
   if (pl.includes('#EXT-X-KEY') && !pl.includes('METHOD=NONE')) throw new SCError(T('Поток зашифрован'));
   const segs = pl.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#')).map((l) => new URL(l, url).href);
   if (!segs.length) throw new SCError(T('Пустой плейлист HLS'));
-  for (let i = 0; i < segs.length; i++) {
-    if (cancelled && cancelled()) throw new Cancelled();
-    await P.fs.append(rel, await fetchBytes(segs[i]));
-    if (progress) progress(Math.min(0.99, (i + 1) / segs.length));
-  }
+  await eachSegment(segs, (b) => P.fs.append(rel, b), progress, cancelled);
 }
 
 // AAC во фрагментах fMP4: заголовок #EXT-X-MAP и куски .m4s. Собираем обычный .m4a (см. fmp4.js).
@@ -357,10 +435,6 @@ async function copyHlsMp4(url, rel, meta, progress, cancelled) {
   if (!segs.length) throw new SCError(T('Пустой плейлист HLS'));
   const w = new M4aWriter(await fetchBytes(new URL(map[1], url).href));
   await P.fs.write(rel, w.header());
-  for (let i = 0; i < segs.length; i++) {
-    if (cancelled && cancelled()) throw new Cancelled();
-    await P.fs.append(rel, w.segment(await fetchBytes(segs[i])));
-    if (progress) progress(Math.min(0.99, (i + 1) / segs.length));
-  }
+  await eachSegment(segs, (b) => P.fs.append(rel, w.segment(b)), progress, cancelled);
   await P.fs.append(rel, w.finish(meta));
 }

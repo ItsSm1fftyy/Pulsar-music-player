@@ -2,9 +2,9 @@
 import { get, put, post, patch } from './api.js';
 import { S, updateTrack, refresh } from './store.js';
 import { audio, track, seek } from './player.js';
-import { bus, h, clamp, debounce, icon } from './util.js';
+import { bus, h, clamp, debounce, icon, toast } from './util.js';
 import { current } from './theme.js';
-import { T } from '../../i18n/index.js';
+import { t as T } from './i18n.js';
 
 export const LY = { id: null, kind: 'none', lines: [], raw: [], idx: -2, lrcOff: 0, loading: false, searching: false, match: '', recDur: 0, cur: null };
 const cache = new Map();
@@ -57,30 +57,50 @@ const effOff = () => (track() ? track().lyr_off || 0 : 0) - LY.lrcOff;
 
 async function fetchLyrics(t) {
   if (cache.has(t.id)) return cache.get(t.id);
-  const d = await get('/api/lyrics/' + t.id);
+  // трек без скачивания: текст ищется по названию и исполнителю, в библиотеку ничего не пишется
+  const d = t.remote ? await get(`/api/lyrics/lookup?title=${encodeURIComponent(t.title)}&artist=${encodeURIComponent(t.artist || '')}&duration=${Math.round(t.duration || 0)}`)
+    : await get('/api/lyrics/' + t.id);
   if (cache.size > 6) cache.delete(cache.keys().next().value);
   cache.set(t.id, d);
   return d;
 }
 
+// Ждём, пока фоновый поиск на сервере запишет результат (state перестаёт быть пустым). Опрос дешёвый: читается только БД.
+async function waitForServer(t, secs) {
+  const end = Date.now() + secs * 1000;
+  let d = await get('/api/lyrics/' + t.id);
+  while (!d.state && LY.id === t.id && Date.now() < end) {
+    await new Promise((r) => setTimeout(r, 1500));
+    if (LY.id !== t.id) break;
+    d = await get('/api/lyrics/' + t.id);
+  }
+  if (d.state) updateTrack(t.id, { lyrics: d.state }, false);
+  cache.delete(t.id);
+  return d;
+}
+
 export async function loadFor(t) {
-  LY.id = t ? t.id : null; LY.idx = -2; LY.lines = []; LY.kind = 'none'; LY.lrcOff = 0; LY.loading = !!t;
+  LY.id = t ? t.id : null; LY.idx = -2; LY.lines = []; LY.kind = 'none'; LY.lrcOff = 0; LY.loading = !!t && !t.remote;
   manual = 0;
-  render();
+  if (t && t.remote) {  // трек не скачан: текст не ищем, показываем только название и обложку
+    LY.loading = false; render(); bus.emit('lyrics-loaded'); return;
+  }
+  render(); bus.emit('lyrics-loaded');
   if (!t) return;
   try {
     let d = await fetchLyrics(t);
     if (LY.id !== t.id) return;
-    if (d.kind === 'none' && t.lyrics === '' && current().auto_lyrics) {  // ещё не искали — ищем сами
+    if (d.kind === 'none' && t.lyrics === '' && current().auto_lyrics && !t.remote) {
+      // текст ищет сервер в фоне, как только пошёл звук (см. /api/audio): здесь только ждём результат
       LY.searching = true; render();
-      try { const f = await post('/api/lyrics/' + t.id + '/find'); updateTrack(t.id, { lyrics: f.kind }, false); d = f.kind === 'none' ? f : await reget(t); } catch (e) { /* нет связи — покажем кнопку */ }
+      try { d = await waitForServer(t, 60); } catch (e) { /* нет связи — покажем кнопку */ }
       LY.searching = false;
       if (LY.id !== t.id) return;
     }
     apply(d, t);
   } catch (e) { LY.kind = 'none'; }
   LY.loading = false;
-  render();
+  render(); bus.emit('lyrics-loaded');
 }
 
 const scaleOf = (t) => { const v = t && Number(t.lyr_scale); return v > 0.4 && v < 2.5 ? v : 1; };
@@ -89,6 +109,57 @@ function scaled(raw, k) {
   return raw.map((l) => ({ ...l, t: l.t * k, words: l.words ? l.words.map((w) => ({ ...w, t: w.t * k })) : null }));
 }
 
+// ---- ключевое слово строки: самое «весомое» слово — длинное, не служебное, и особенно то, что повторяется в песне
+// (обычно это слова припева). Выбирается в каждой строке, где есть хотя бы одно не служебное слово.
+const STOP = new Set(('и а но да нет не ни в во на с со к ко у о об от до по за из под над при про для без что как так это то там тут вот уже ещё еще ' +
+  'я ты он она оно мы вы они меня тебя его её ее нас вас их мне тебе ему ей нам вам им мой моя моё мое мои твой твоя твоё твое твои свой своя ' +
+  'был была было были будет быть есть если когда где куда чтобы чтоб или же ли бы только всё все весь вся тоже даже очень просто себя себе ' +
+  'the a an and or but to of in on at for with from by as is are was were be been am do does did not no yes i you he she it we they me my ' +
+  'your his her our their this that these those so oh ooh yeah yea la na hey uh ah im i\'m you\'re it\'s don\'t can can\'t will just like ' +
+  // украинские, немецкие и испанские служебные слова
+  'і й та але що як це той ця ці там тут вже ще мене тебе його її нас вас їх мені тобі мій моя моє мої твій твоя твої був була було були буде бути якщо коли де чи лише все усе теж дуже ' +
+  'der die das ein eine einen dem den des und oder aber zu im in am an auf mit von für ist sind war ich du er sie es wir ihr mich dich mir dir mein dein nicht kein so wie was wenn noch nur schon auch ' +
+  'el la los las un una unos y o pero que de del en con por para es son era yo tú tu él ella nosotros me te se mi mis su sus no ni lo le les al como más ya muy').split(/\s+/));
+const clean = (w) => w.toLowerCase().replace(/[^\p{L}\p{N}'’-]/gu, '').replace(/’/g, "'");
+export function keyWords(lines) {
+  const freq = new Map();
+  const toks = lines.map((l) => (l.text || '').split(/\s+/).filter(Boolean));
+  for (const ws of toks) for (const w of new Set(ws.map(clean))) if (w.length > 2 && !STOP.has(w)) freq.set(w, (freq.get(w) || 0) + 1);
+  lines.forEach((l, i) => {
+    l.kw = -1;
+    const ws = toks[i]; if (ws.length < 2) return;
+    let best = -1, score = 0;
+    ws.forEach((w, k) => {
+      const c = clean(w); if (c.length < 3 || STOP.has(c)) return;
+      const n = freq.get(c) || 1;
+      const sc = Math.min(c.length, 10) + (n > 1 ? Math.min(n, 5) * 1.2 : 0) + (k === ws.length - 1 ? 0.6 : 0);
+      if (sc >= score) { score = sc; best = k; }
+    });
+    l.kw = best;
+  });
+}
+// случайный цвет главного слова: зависит от трека и номера строки, поэтому не мигает при перерисовке
+function kwStyle(i) {
+  if (current().lyricsKeyColor !== 'random') return {};
+  let x = (Number(String(LY.id).replace(/\D/g, '')) || 7) * 2654435761 + i * 40503;
+  x = (x ^ (x >>> 13)) >>> 0;
+  return { '--kwc': `hsl(${x % 360} 88% 64%)` };
+}
+// строка с выделенным словом (или просто текст)
+function fillLine(el, l) {
+  const ws = (l.text || '').split(/(\s+)/);
+  if (!current().lyricsKey || !l.text || l.kw == null || l.kw < 0 || l.words) { el.textContent = l.text || '♪'; return; }
+  el.textContent = '';
+  let k = 0;
+  for (const part of ws) {
+    if (!part) continue;
+    if (/^\s+$/.test(part)) { el.append(part); continue; }
+    el.append(k === l.kw ? h('span', { class: staticText() ? 'kw lit' : 'kw', style: kwStyle(+el.dataset.i) }, part) : part);
+    k++;
+  }
+}
+export function redraw() { const idx = LY.idx; render(false); LY.idx = -2; if (idx >= -1) forceSync(); }
+
 function apply(d, t) {
   LY.kind = d.kind; LY.lines = []; LY.raw = []; LY.cur = null;
   LY.match = d.match || ''; LY.recDur = d.rec_dur || 0;
@@ -96,6 +167,7 @@ function apply(d, t) {
   if (d.kind === 'synced') { const p = parseLRC(d.text); LY.raw = p.lines; LY.lines = scaled(p.lines, scaleOf(t)); LY.lrcOff = p.off; }
   else if (d.kind === 'plain' && current().lyricsPlain) LY.lines = plainLines(d.text, t.duration);
   else if (d.kind === 'plain') LY.lines = d.text.split(/\r?\n/).map((s) => ({ t: -1, text: s.trim() })).filter((l) => l.text);
+  keyWords(LY.lines);
   LY.idx = -2;
 }
 
@@ -130,7 +202,7 @@ export function setScale(v) {
   const t = track(); if (!t || LY.kind !== 'synced') return;
   v = Math.round(clamp(v, 0.5, 2) * 10000) / 10000;
   updateTrack(t.id, { lyr_scale: v }, false); saveScale(t.id, v);
-  LY.lines = scaled(LY.raw, v); LY.cur = null; LY.idx = -2;
+  LY.lines = scaled(LY.raw, v); keyWords(LY.lines); LY.cur = null; LY.idx = -2;
   render(false); forceSync(); bus.emit('offset');
 }
 export const scaleNow = () => scaleOf(track());
@@ -142,6 +214,7 @@ export async function reload() { const t = track(); if (t) { invalidate(t.id); a
 
 export async function findAgain() {
   const t = track(); if (!t) return;
+  if (t.remote) { toast(T('Текст можно найти заново и поправить, когда трек скачан')); return; }
   LY.searching = true; render();
   try {
     const f = await post('/api/lyrics/' + t.id + '/find');
@@ -181,6 +254,11 @@ function render(animate = true) {
     b.append(h('div', { class: 'ly-off', style: { height: view().clientHeight + 'px' } }, h('h3', {}, LY.searching ? T('Ищу текст…') : T('Загружаю…')), h('p', {}, T('Ищу в базе LRCLIB по названию и исполнителю.'))));
     return;
   }
+  if (!LY.lines.length && t.remote) {
+    b.append(h('div', { class: 'ly-off', style: { height: view().clientHeight + 'px' } },
+      h('h3', {}, T('Текст появится после скачивания')), h('p', {}, T('Для треков без скачивания текст не ищется.'))));
+    return;
+  }
   if (!LY.lines.length) {
     b.append(h('div', { class: 'ly-off', style: { height: view().clientHeight + 'px' } },
       h('h3', {}, T('Текста пока нет')),
@@ -192,7 +270,8 @@ function render(animate = true) {
   }
   const frag = document.createDocumentFragment();
   LY.lines.forEach((l, i) => {
-    const el = h('span', { class: 'ly' + (l.text ? '' : ' gap'), dataset: { i } }, l.text || '♪');
+    const el = h('span', { class: 'ly' + (l.text ? '' : ' gap'), dataset: { i } });
+    fillLine(el, l);
     frag.append(el); els.push(el);
   });
   b.append(frag);
@@ -202,7 +281,7 @@ function render(animate = true) {
   else if (LY.kind === 'plain') badge(T('Текст без таймингов'), T('Выбрать другой текст или версию'));
   else if (LY.kind === 'synced' && LY.recDur && Math.abs(scaleNow() - 1) < 0.02) {
     const d = (audio.duration || t.duration || 0) - LY.recDur;
-    if (Math.abs(d) > 3 && isFinite(d)) badge(T('Текст рассчитан на трек на {0} с {1}', Math.abs(Math.round(d)), d < 0 ? T('длиннее') : T('короче')), T('Возможно, это другая версия трека: открыть настройку текста'));
+    if (Math.abs(d) > 3 && isFinite(d)) badge(T(d < 0 ? 'Текст рассчитан на трек на {n} с длиннее' : 'Текст рассчитан на трек на {n} с короче', { n: Math.abs(Math.round(d)) }), T('Возможно, это другая версия трека: открыть настройку текста'));
   }
   settle(animate);
 }
@@ -283,7 +362,7 @@ export function wordTimes(line, nextT) {
 function unsplit() {
   const c = LY.cur; if (!c) return;
   const el = els[c.idx], l = LY.lines[c.idx];
-  if (el && l) { el.textContent = l.text || '♪'; el.classList.remove('split'); }
+  if (el && l) { fillLine(el, l); el.classList.remove('split'); }
   LY.cur = null;
 }
 function split(idx) {
@@ -295,7 +374,8 @@ function split(idx) {
   // слова — inline-block (чтобы приподниматься), а пробел на краю такого блока схлопывается: ставим пробелы между словами сами.
   // Без пробелов остаются только соседние слоги из расширенного LRC.
   const spans = wt.map((w, k) => {
-    const sp = h('span', { class: 'w' }, l.words ? w.text.trim() : w.text);
+    const key = !l.words && k === l.kw && current().lyricsKey;
+    const sp = h('span', { class: 'w' + (key ? ' kw' : ''), dataset: key ? { kw: '1' } : {}, style: key ? kwStyle(idx) : {} }, l.words ? w.text.trim() : w.text);
     el.append(sp);
     if (k < wt.length - 1) {
       const gap = !l.words || /\s$/.test(w.text) || /^\s/.test(wt[k + 1].text);
@@ -310,11 +390,12 @@ function paintWords(x) {
   let k = -1;
   for (let j = c.wt.length - 1; j >= 0; j--) if (c.wt[j].t0 <= x) { k = j; break; }
   if (k !== c.k) {
-    c.spans.forEach((sp, j) => { sp.className = j < k ? 'w on' : j === k ? 'w now' : 'w'; if (j !== k) sp.style.removeProperty('--p'); });
+    c.spans.forEach((sp, j) => { sp.className = (j < k ? 'w on' : j === k ? 'w now' : 'w') + (sp.dataset.kw ? ' kw' : ''); if (j !== k) sp.style.removeProperty('--p'); });
     c.k = k; c.p = -1;
   }
   if (k >= 0) {
-    const w = c.wt[k], p = Math.round(clamp((x - w.t0) / Math.max(0.05, w.t1 - w.t0), 0, 1) * 100);
+    // шаг 3%: заливка всё равно плавная, а строка со свечением перерисовывается втрое реже
+    const w = c.wt[k], p = Math.min(100, Math.round(clamp((x - w.t0) / Math.max(0.05, w.t1 - w.t0), 0, 1) * 34) * 3);
     if (p !== c.p) { c.p = p; c.spans[k].style.setProperty('--p', p + '%'); }
   }
 }
@@ -342,6 +423,7 @@ export function onFrame(time) {
   const changed = idx !== LY.idx;
   if (changed) {
     LY.idx = idx;
+    bus.emit('ly-line', idx);
     const mini = document.getElementById('mini-ly');
     if (mini) {
       const txt = idx >= 0 && LY.lines[idx] && LY.lines[idx].text;
@@ -353,18 +435,30 @@ export function onFrame(time) {
   const mode = LY.kind === 'synced' ? current().lyricsFill : 'off';
   if (changed) {
     unsplit();
+    // после перемотки назад «загоревшее» слово снова становится будущим — гасим
+    if (!staticText()) for (const e of els) { const k = e.querySelector('.kw.lit'); if (k) k.classList.remove('lit'); }
     paintClasses(idx, !q && !box().classList.contains('enter'));
     if (!manual) scrollTo(idx, jump);
     if (idx >= 0 && mode === 'words') split(idx);
   } else if (idx >= 0 && mode === 'words' && !LY.cur) split(idx);  // режим включили, пока строка уже горела
   if (idx < 0) return;
   const x = time - effOff();
+  if (mode !== 'words' && current().lyricsKey) litKey(idx, x);
   if (mode === 'words') paintWords(x);
   else if (mode === 'line') {
     const l = LY.lines[idx], n = LY.lines[idx + 1];
     const span = Math.min(n ? n.t - l.t : 6, Math.max(1.2, l.text.length * 0.075));
     els[idx].style.setProperty('--p', clamp((x - l.t) / span, 0, 1) * 100 + '%');
   }
+}
+
+function litKey(idx, x) {
+  const l = LY.lines[idx], el = els[idx];
+  if (!l || l.kw == null || l.kw < 0 || !el) return;
+  if (l.kwT == null) { const wt = wordTimes(l, LY.lines[idx + 1] ? LY.lines[idx + 1].t : null); l.kwT = wt[l.kw] ? wt[l.kw].t0 : l.t; }
+  const kw = el.querySelector('.kw'); if (!kw) return;
+  const on = x >= l.kwT;
+  if (kw.classList.contains('lit') !== on) kw.classList.toggle('lit', on);
 }
 
 export function attach() {

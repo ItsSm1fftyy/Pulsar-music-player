@@ -3,7 +3,7 @@
 import { setPlatform } from '../../core/platform.js';
 import * as core from '../../core/server.js';
 import { capacitorPlatform } from '../../device/capacitor.js';
-import { T } from '../../i18n/index.js';
+import { t as T } from './i18n.js';
 
 setPlatform(capacitorPlatform());
 
@@ -29,12 +29,24 @@ export async function upload(file, onProgress) {
   catch (e) { throw new Error(e && e.message ? e.message : T('Ошибка')); }
 }
 
-export async function putBlob(path, blob) { await api('PUT', path, blob); }
+export const putBlob = (path, blob) => api('PUT', path, blob);
 
-export const audioUrl = (id) => core.audioUrl(id);
-export const coverUrl = (t, small = false) => core.coverUrl(t, small);
+// Трек без скачивания: номер вида 'sc:123'. Играть его можно, когда файл загружен (prepareAudio); до этого адрес пустой.
+export const isRemote = (id) => typeof id === 'string' && id.startsWith('sc:');
+export const audioUrl = (id) => (isRemote(id) ? core.previewUrl(id.slice(3)) : core.audioUrl(id));
+export async function prepareAudio(id, again = false) {
+  await post('/api/sc/preview', { sc_id: id.slice(3), again });
+  return audioUrl(id);
+}
+// обложка такого трека для уведомления Android: файл рядом со звуком
+export const previewArt = (t) => `preview/${t.sc_id}.jpg`;
+// у трека без скачивания обложка прямо с SoundCloud: маленькая 200×200, крупная 500×500
+export const coverUrl = (t, small = false) => (t.remote ? (small ? t.coverRemote : (t.coverRemote || '').replace('-t200x200.', '-t500x500.')) : core.coverUrl(t, small));
 // Обложка как есть, ещё не ужатая плеером
 export const rawCoverUrl = (t) => core.rawCoverUrl(t);
-export const backgroundUrl = (ver) => core.backgroundUrl(ver);
+// Обои из галереи: сам файл или миниатюра
+export const wallpaperUrl = (id, thumb = false) => core.wallpaperUrl(id, thumb);
+// Всё, что ещё не записано, — на диск
+export const flush = () => core.flush();
 // Готовность данных: библиотека прочитана с диска
 export const ready = () => core.init();

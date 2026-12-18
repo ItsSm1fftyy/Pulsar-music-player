@@ -14,7 +14,8 @@
   * { scrollbar-width: none; }
   ::-webkit-scrollbar { display: none; }
   /* то, что на компьютере появлялось при наведении, на телефоне видно всегда */
-  .row .more, .mini .more, .q-item .x { opacity: 1; }
+  .row .more, .mini .more, .q-item .x, .wp-del { opacity: 1; }
+  .st-play { opacity: 1; transform: none; }
   input[type=range]::-webkit-slider-thumb { transform: scale(1); }
   /* отклик на нажатие вместо подсветки при наведении */
   .row:active, .sc-row:active, .q-item:active, .mini:active, .job:active { background: var(--hover); }
@@ -57,6 +58,7 @@ body.m-sheet #m-scrim { display: block; }
   .search svg { left: .9rem; }
   .top-actions { flex: none; gap: .15rem; }
   #top-actions .btn { order: 0; width: 2.75rem; height: 2.75rem; padding: 0; background: none; }
+  body[data-glass] #top-actions .btn { background: none; box-shadow: none; }
   #top-actions .btn svg { width: 1.45rem; height: 1.45rem; }
   #top-actions #jobs-btn { order: 1; flex: none; width: 2.75rem; height: 2.75rem; padding: 0; justify-content: center; border-radius: 50%; color: var(--a); }
   #top-actions #jobs-btn .ring { width: 1.4rem; height: 1.4rem; }
@@ -77,14 +79,14 @@ body.m-sheet #m-scrim { display: block; }
 
   /* ---------------- вкладки внизу ---------------- */
   #m-tabs { position: fixed; z-index: 31; left: 0; right: 0; bottom: 0; height: var(--tabs-h); padding: 0 .4rem var(--sa-b);
-    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+    display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
     background: color-mix(in srgb, var(--bg) 84%, transparent); backdrop-filter: blur(var(--blur)) saturate(1.3); -webkit-backdrop-filter: blur(var(--blur)) saturate(1.3);
     border-top: 1px solid var(--line);
     transition: transform calc(.4s * var(--speed)) var(--ease), opacity calc(.3s * var(--speed)) ease, visibility 0s; }
   body.np-open #m-tabs { transform: translateY(100%); opacity: 0; visibility: hidden; transition-delay: 0s, 0s, .4s; }
   html[data-low="1"] #m-tabs { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--bg); }
   .m-tab { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .2rem; min-width: 0; color: var(--dim); font-size: .72rem; font-weight: 600; transition: color .2s; }
-  .m-tab i { display: grid; place-items: center; width: 3.6rem; height: 2rem; border-radius: 99px; transition: background calc(.3s * var(--speed)) var(--ease), transform .3s var(--spring); }
+  .m-tab i { display: grid; place-items: center; width: min(3.6rem, 100%); height: 2rem; border-radius: 99px; transition: background calc(.3s * var(--speed)) var(--ease), transform .3s var(--spring); }
   .m-tab svg { width: 1.45rem; height: 1.45rem; }
   .m-tab span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .m-tab.on { color: var(--fg); }
@@ -98,7 +100,7 @@ body.m-sheet #m-scrim { display: block; }
   body.m-idle:not(.np-open) #bar { display: none; }
   #bar, #np { touch-action: none; }   /* вертикальные жесты обрабатывает mobile.js */
   #bar img, #np img { -webkit-user-drag: none; user-select: none; -webkit-touch-callout: none; }   /* картинку не утаскивать пальцем */
-  body:not(.np-open) #bar .right, body:not(.np-open) #bar .seek, body:not(.np-open) #bar-fav,
+  body:not(.np-open) #bar .right, body:not(.np-open) #bar .seek, body:not(.np-open) #bar-fav, body:not(.np-open) #bar-dl,
   body:not(.np-open) #b-prev, body:not(.np-open) #bar .hide-s { display: none; }
   body:not(.np-open) .now { gap: .7rem; height: 100%; }
   body:not(.np-open) .now .cover { width: 2.9rem; height: 2.9rem; border-radius: .6rem; }
@@ -186,8 +188,8 @@ body.m-sheet #m-scrim { display: block; }
   body.np-open .now .txt { flex: 1; cursor: default; pointer-events: none; }
   body.np-open .now .txt b { font: 800 1.45rem/1.2 var(--f-display); letter-spacing: -.025em; }
   body.np-open .now .txt span { display: block; margin-top: .15rem; font-size: 1rem; }
-  body.np-open #bar-fav { display: grid; width: 2.9rem; height: 2.9rem; }
-  body.np-open #bar-fav svg { width: 1.55rem; height: 1.55rem; }
+  body.np-open #bar-fav:not([hidden]), body.np-open #bar-dl:not([hidden]) { display: grid; width: 2.9rem; height: 2.9rem; }
+  body.np-open #bar-fav svg, body.np-open #bar-dl svg { width: 1.55rem; height: 1.55rem; }
   body.np-open #bar-fav.on { color: var(--a); }
   body.np-open #bar-fav.on svg { fill: currentColor; }
   body.np-open .mid { flex-direction: column-reverse; align-items: stretch; gap: .5rem; }
@@ -322,4 +324,102 @@ body.m-sheet #m-scrim { display: block; }
   .pl-card { max-width: none; padding: .85rem; gap: .9rem; }
   .pl-card .cover { width: 4.5rem; height: 4.5rem; }
   .pl-card h3 { font-size: 1.25rem; }
+
+  /* ================= версия 1.2 ================= */
+  /* вид панели плеера и боковой панели с компьютера на телефоне не действует */
+  body[data-bar="dock"]:not(.np-open) #bar { left: .5rem; right: .5rem; bottom: calc(var(--tabs-h) + .4rem); border-radius: 1.1rem; border: 1px solid var(--line); }
+  body[data-glass="liquid"].np-open #bar { background: none; border: 0; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
+  body[data-glass="liquid"] #queue, body[data-glass="liquid"] .pop, body[data-glass="liquid"] #jobs-pop, body[data-glass="liquid"] #settings, body[data-glass="liquid"] .menu.sheet {
+    background: color-mix(in srgb, var(--surface) 97%, var(--bg)); backdrop-filter: none; -webkit-backdrop-filter: none; }
+  #ly-view { margin-left: 0; margin-right: 0; }
+  #ly { left: 0; right: 0; }
+
+  /* главная */
+  .home-stats { display: flex; align-items: center; gap: .85rem; width: 100%; padding: .85rem 1rem; text-align: left; }
+  .home-stats b { flex: 1; font-weight: 650; }
+  .home-stats svg { width: 1.3rem; height: 1.3rem; color: var(--dim); }
+  .hero-txt { flex: 1; }
+
+  /* «Моя волна» */
+  .wave-hero { grid-template-columns: auto minmax(0, 1fr); gap: .9rem 1.1rem; padding: .9rem 0 .6rem; }
+  .wave-hero .wave-txt { display: contents; }
+  .wave-orb { width: 4.4rem; height: 4.4rem; }
+  .wave-hero h1 { font-size: 2.1rem; }
+  .wave-hero p, .wave-hero .head-actions { grid-column: 1 / -1; margin: 0; }
+  .wave-hero p { font-size: .92rem; }
+
+  /* треки без скачивания */
+  .sc-row.rr, .sc-row:not(.rr) { grid-template-columns: 3.2rem minmax(0, 1fr) auto 2.75rem; gap: .75rem; }
+  .sc-row .plays, .sc-row .dur { display: none; }
+  .sc-row > :last-child { grid-column: 4; }
+  .sc-tabs { width: 100%; }
+  .sc-tabs button { flex: 1; padding: .6rem .5rem; }
+
+  /* профиль исполнителя, альбом */
+  .pr-banner { height: 8rem; border-radius: 1.2rem; }
+  .pr-head { gap: .9rem; padding-top: .3rem; }
+  .pr-id { flex-direction: column; gap: .6rem; margin: -3.2rem 0 0 1rem; }
+  .pr-ava { width: 6.2rem; height: 6.2rem; }
+  .pr-name { padding-top: 0; }
+  .pr-name h1 { font-size: 1.9rem; line-height: 1.05; }
+  .pr-tabs { margin: 1.2rem 0 .4rem; }
+  .pr-tabs button { padding: .65rem .95rem; }
+  .set-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.2rem .85rem; }
+  .set-grid .tile, .set-grid .tile .tile-cover { width: 100%; }
+  .set-grid .tile .tile-cover { height: auto; }
+  .set-grid.users { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .set-head .set-cover { width: 8rem; height: 8rem; }
+
+  /* плейлист и «Мне нравится»: обложка с названием в ряд, кнопки под ними */
+  .col-page { gap: 1.1rem; }
+  .col-side { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: .3rem 1rem; align-items: center; }
+  .col-back { grid-column: 1 / -1; justify-self: start; height: 2.5rem; padding-right: 1rem; margin-bottom: .3rem; }
+  .col-cover { grid-row: span 2; max-width: none; margin-top: 0; }
+  .col-side h1 { align-self: end; font-size: 1.55rem; margin-top: 0; overflow-wrap: anywhere; }
+  .col-side .meta { align-self: start; margin-top: 0; }
+  .col-play, .col-acts { grid-column: 1 / -1; }
+  .col-play { margin-top: .7rem; }
+  .col-acts { margin-top: .4rem; }
+  .col-act { width: 2.9rem; height: 2.9rem; }
+  .col-search input { height: 2.75rem; }
+  .col-list .row { grid-template-columns: 3rem minmax(0, 1fr) 2.75rem 2.75rem; gap: .6rem; }
+  .col-list .row .qb { width: 2.75rem; height: 2.75rem; }
+
+  /* статистика */
+  .st-hero { padding: .7rem 0 .4rem; gap: 1.1rem; }
+  .st-big b { font-size: 5rem; } .st-big b.m { font-size: 2.9rem; }
+  .st-range { width: 100%; }
+  .st .section-title { margin: 1.9rem 0 .7rem; }
+  .st-facts { display: grid; grid-template-columns: 1fr 1fr; }
+  .st-fact { padding: .85rem .5rem .85rem 0; }
+  .st-fact b { font-size: 1.6rem; }
+  .st-lead { align-items: start; }
+  .st-row { min-height: 3.4rem; }
+  .st-clock-svg { max-width: 20rem; margin: 0 auto; }
+
+  /* настройки: разделы строкой, подписи под значками не съезжают */
+  .s-search { flex: none; width: 10rem; }
+  .s-nav hr { display: none; }
+  .s-tab { gap: .5rem; padding: .4rem .95rem .4rem .45rem; }
+  .s-nav .s-tab.on, body[data-glass="liquid"] .s-nav .s-tab.on { background: none; }
+  .s-pill { border-radius: 99px; }
+  #settings .s-row > .desc, #settings .s-row .txt > .desc { padding-left: 0; }
+  #settings .s-row.stack > .desc, #settings .s-row.stack > .s-btns, #settings .s-row.stack > .s-inrow, #settings .s-row.stack > .seg, #settings .s-row.stack > .is-pick,
+  #settings .s-row:has(> .seg > :nth-child(4)) > .seg, #settings .s-row:has(> .seg svg) > .seg, #settings .s-row.stack > .np-art-grid { margin-left: 0; max-width: 100%; }
+  #settings .s-row:has(> .seg > :nth-child(4)) > .seg, #settings .s-row:has(> .seg svg) > .seg { width: 100%; grid-template-columns: repeat(auto-fill, minmax(7.6rem, 1fr)); }
+  .s-sub { flex-wrap: nowrap; overflow-x: auto; }
+  .s-sub button { flex: none; }
+  #settings .s-row .txt > .desc, #settings .s-row > .desc + .seg { margin-top: .4rem; }
+  #settings .s-btns .btn { max-width: 100%; white-space: normal; height: auto; min-height: 2.6rem; }
+  .wp-del { width: 2.4rem; height: 2.4rem; }
 }
+
+/* трек без скачивания ещё загружается: кнопка «Играть» ждёт вместе со слушателем */
+body.buffering .play:not(.big) { position: relative; }
+body.buffering #b-play::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 2.5px solid transparent; border-top-color: var(--a); animation: spin .9s linear infinite; }
+
+/* «Полоски под бит» выключены: полоски двигаются готовой анимацией, анализ звука не нужен */
+body.playing:not(.beat-on) .row .eq i, body.playing:not(.beat-on) .sc-row .eq i { animation: eqMove calc(.9s / var(--speed)) ease-in-out infinite alternate; }
+.eq i:nth-child(2) { animation-delay: -.3s !important; } .eq i:nth-child(3) { animation-delay: -.6s !important; }
+@keyframes eqMove { from { transform: scaleY(.25); } to { transform: scaleY(1); } }
+html[data-anim="off"] .eq i { animation: none !important; }

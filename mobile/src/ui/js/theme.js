@@ -1,6 +1,7 @@
 // Оформление: темы, цвета, настройки интерфейса и цвета по обложке.
 import { clamp } from './util.js';
-import { T } from '../../i18n/index.js';
+import { t as T } from './i18n.js';
+import { choice } from '../../i18n/index.js';
 
 export const PRESETS = {
   mono: { name: T('Графит'), bg: '#0b0b0c', surface: '#17171a', fg: '#f3f3f4', dim: '#8b8b93', a: '#ffffff', b: '#a1a1aa' },
@@ -19,9 +20,29 @@ export const DEFAULTS = {
   anim: 'full', animSpeed: 100, viz: 'bars', vizSens: 100, vizFps: 60, scopeStyle: 'beam',
   lyricsOn: true, lyricsBar: true, lyricsSize: 100, lyricsAlign: 'left', lyricsFill: 'words', lyricsStyle: 'light',
   lyricsBlur: true, lyricsPlain: true, lyricsAnim: 'flow', lyrics_more: true,
-  auto_lyrics: true, concurrency: 2, lowRam: false, autoEco: false, browser: 'auto',
+  auto_lyrics: true, concurrency: 2, beatBars: false, lowRam: false, autoEco: false, browser: 'auto',
   eqOn: false, eqPreset: 'flat', eqGains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], eqPre: 0, eqAuto: true, eqBass: 0, volPerTrack: false,
-  spWidth: 0, spEcho: 0, spEchoTime: 0.32, spOrbit: 0, spOrbitSec: 8, bgDim: 45, bgVer: 0,
+  spWidth: 0, spEcho: 0, spEchoTime: 0.32, spOrbit: 0, spOrbitSec: 8, spPlace: false, spX: 0, spZ: -0.7, bgDim: 45, bgVer: 0,
+  // значки, стекло и кнопки
+  iconColor: 'auto', coverGlow: true, glassStyle: 'liquid', glassShine: 60, glassRefract: false, playStyle: 'accent',
+  // обои: 3D из точек, свои фото и GIF
+  wpDensity: 'mid', wpSize: 100, wpBeat: 100, wpMouse: true, wpForce: 100, wpColor: 'accent', wpSpin: 100,
+  bgKind: 'photo', bgPhoto: '', bgGif: '', bgPhotoVer: 0, bgGifVer: 0, bgBlurOn: false, bgBlur: 12, bgFit: 'cover', bgSat: 100, bgParallax: false, wpShape: 'square',
+  // плеер и главная
+  barStyle: 'float', sideStyle: 'island', seekStyle: 'thin', navLabels: false, homeNew: true, homeArtists: true, homeFrequent: true, homeRecent: true,
+  // экран «Сейчас играет»: клип на фоне
+  clipOn: false, clipQuality: '480', clipDim: 45, clipBlur: 0,
+  // динамический островок
+  island: false, islandNP: true, islandMain: true, islandClick: 'mini', islandMode: 'expand', islandDate: 'full', islandSec: false,
+  islandPosNP: 'tl', islandPosMain: 'tc', islandColor: 'black', islandHex: '#2b2140', islandSize: 'm', islandProgress: true, islandEq: true,
+  lyricsBlurNext: 0, lyricsBlurPast: 0, lyricsWeight: 900, lyricsGap: 32, lyricsGlow: true, timeMode: 'elapsed',
+  // ключевое слово в каждой строке текста другим цветом
+  lyricsKey: false, lyricsKeyColor: 'accent', lyricsKeyHex: '#ffd23f',
+  // верхняя панель в караоке: что показывать и как
+  sbTime: true, sbTimeFmt: '24', sbWeekday: 'short', sbDate: 'long', sbWifi: true, sbBattery: true, sbBatteryPct: true, sbBg: true,
+  // экран «Сейчас играет»: классический, карточки или одна сплошная карточка; своя картинка вместо обложки
+  npLayout: 'classic', npCardPos: 'below', npMediaPos: 'top', npArt: 'cover', npArtId: '', npChip: true, npCardStyle: 'glass',
+  fadePause: false, waveAuto: false, waveBatch: 20,
 };
 
 const FONTS = {
@@ -34,6 +55,8 @@ const FONTS = {
 const ROW = { compact: '3rem', comfortable: '3.75rem', roomy: '4.5rem' };
 
 let base = PRESETS.nocturne;
+// Преломление в стекле (SVG-фильтр в backdrop-filter) умеют только браузеры на Chromium
+const REFRACT = /Chrome\//.test(navigator.userAgent) && !/Firefox\//.test(navigator.userAgent);
 let coverColors = null;
 let cfg = { ...DEFAULTS };
 const root = document.documentElement;
@@ -47,12 +70,27 @@ export function mergeSettings(saved) {
     for (const k of DESIGN_KEYS) m[k] = DEFAULTS[k];
     m.designV = DEFAULTS.designV;
   }
+  // преломление стекла пересчитывается в каждом кадре, где под панелью что-то меняется: теперь оно выключено по умолчанию
+  if ((m.perfV || 0) < 1) { m.glassRefract = false; m.perfV = 1; }
+  // дата на панели раньше была одним выбором («Сб, 21 ноября», «21.11», без даты): теперь день недели и дата отдельно
+  if (saved && saved.islandDate && saved.sbDate == null) {
+    m.sbWeekday = saved.islandDate === 'full' ? 'short' : 'off';
+    m.sbDate = saved.islandDate === 'full' ? 'long' : saved.islandDate === 'short' ? 'short' : 'off';
+  }
+  // телефон: экран «Сейчас играет» один, преломление стекла слишком тяжёлое, а островок повторил бы строку состояния
+  m.npLayout = 'classic'; m.glassRefract = false; m.island = false; m.clipOn = false;
+  if (!m.lang) m.lang = choice();
+  if (!['bars', 'wave', 'ring', 'scope', 'mirror', 'area', 'dots', 'off'].includes(m.viz)) m.viz = 'bars';
   // раньше «заливка строки» была переключателем, теперь три режима
   if (m.lyricsFill === true || m.lyricsFill === 1) m.lyricsFill = 'words';
   else if (!['words', 'line', 'off'].includes(m.lyricsFill)) m.lyricsFill = m.lyricsFill ? 'words' : 'off';
   if (!['flow', 'pop', 'fade', 'off'].includes(m.lyricsAnim)) m.lyricsAnim = 'flow';
-  if (!['bars', 'wave', 'ring', 'scope', 'off'].includes(m.viz)) m.viz = 'bars';
   if (!['beam', 'phosphor', 'circle', 'xy'].includes(m.scopeStyle)) m.scopeStyle = 'beam';
+  // свой фон прежней версии был в одном месте: теперь у фото и GIF свои места, какое занято — уточнит сервер
+  if (m.bgVer && !m.bgPhotoVer && !m.bgGifVer && !m.bgPhoto && !m.bgGif) { m.bgPhotoVer = m.bgVer; m.bgGifVer = m.bgVer; m.bgKindCheck = true; }
+  // обои теперь в галерее: перенесённые с сервера файлы называются photo-legacy и gif-legacy
+  if (!m.bgPhoto && m.bgPhotoVer) m.bgPhoto = 'photo-legacy';
+  if (!m.bgGif && m.bgGifVer) m.bgGif = 'gif-legacy';
   return m;
 }
 
@@ -149,6 +187,33 @@ export function applySettings(next) {
   b.dataset.lystyle = cfg.lyricsStyle;
   b.dataset.lyblur = cfg.lyricsBlur && !low ? '1' : '0';
   b.dataset.lyanim = low && cfg.lyricsAnim !== 'off' ? 'fade' : cfg.lyricsAnim;  // в экономном режиме только проявление, без движения
+  b.dataset.icons = cfg.iconColor;
+  b.dataset.glass = low && cfg.glassStyle === 'liquid' ? 'frosted' : cfg.glassStyle;
+  b.dataset.refract = cfg.glassRefract && !low && cfg.glassStyle === 'liquid' && REFRACT ? '1' : '0';
+  b.dataset.play = cfg.playStyle;
+  b.dataset.bar = cfg.barStyle;
+  b.dataset.side = cfg.sideStyle;
+  const side = document.getElementById('side'); if (side) side.classList.toggle('glass', cfg.sideStyle === 'island');
+  b.dataset.seek = cfg.seekStyle;
+  b.dataset.navlbl = cfg.navLabels ? '1' : '0';
+  b.dataset.glow = cfg.coverGlow && !low ? '1' : '0';
+  st.setProperty('--shine', String(cfg.glassShine / 100));
+  st.setProperty('--bg-blur', cfg.bgBlurOn && !low ? cfg.bgBlur + 'px' : '0px');
+  st.setProperty('--clip-dim', String(cfg.clipDim / 100));
+  st.setProperty('--clip-blur', cfg.clipBlur + 'px');
+  st.setProperty('--ly-bn', cfg.lyricsBlurNext + 'px');
+  st.setProperty('--ly-weight', String(cfg.lyricsWeight));
+  st.setProperty('--ly-gap', (cfg.lyricsGap / 100) + 'em');
+  st.setProperty('--bg-sat', String(cfg.bgSat / 100));
+  b.dataset.lyglow = cfg.lyricsGlow ? '1' : '0';
+  b.dataset.bgfit = cfg.bgFit;
+  b.dataset.np = cfg.npLayout;
+  b.dataset.npcard = cfg.npCardStyle;
+  b.dataset.lykey = cfg.lyricsKey ? '1' : '0';
+  st.setProperty('--kw', cfg.lyricsKeyColor === 'custom' ? cfg.lyricsKeyHex : cfg.lyricsKeyColor === 'b' ? 'var(--b)' : 'var(--a)');
+  st.setProperty('--ly-bp', cfg.lyricsBlurPast + 'px');
+  b.dataset.lybn = cfg.lyricsBlurNext > 0 && !low ? '1' : '0';
+  b.dataset.lybp = cfg.lyricsBlurPast > 0 && !low ? '1' : '0';
   paintAccent();
   try { localStorage.setItem('pulsar.settings', JSON.stringify(cfg)); } catch (e) { /* без хранилища тоже работает */ }
   return cfg;
@@ -166,6 +231,7 @@ export function extractColors(url) {
   return new Promise((resolve) => {
     const img = new Image();
     img.decoding = 'async';
+    if (/^https?:/.test(url)) img.crossOrigin = 'anonymous';   // обложка с SoundCloud: иначе цвета не прочитать
     img.onload = () => {
       try {
         cv = cv || document.createElement('canvas'); cv.width = cv.height = 32;

@@ -1,31 +1,36 @@
 // Перевод интерфейса. Исходный язык — русский: ключ словаря и есть русская строка,
 // поэтому код читается как раньше, а без перевода показывается оригинал.
-// T('Текст {0}', x) — перевод с подстановкой; plural() в util.js склоняет через tp().
-// Язык выбирается до загрузки остальных модулей (строки констант переводятся при импорте),
-// смена языка перезапускает страницу.
+// T('Текст {0}', x) — перевод с подстановкой.
+// Это слова логики и оболочки (core/, device/); у самого интерфейса свой словарь — ui/js/i18n.js.
+// Язык выбирается до загрузки остальных модулей, смена языка перезапускает страницу.
 import { DICT } from './dict.js';
 
-export const LANGS = [['auto', null], ['ru', 'Русский'], ['uk', 'Українська'], ['en', 'English'], ['de', 'Deutsch'], ['es', 'Español']];
 const ORDER = ['uk', 'en', 'de', 'es'];   // порядок переводов в DICT
-const KEY = 'pulsar.lang';
+
+// Выбор хранится в настройках интерфейса (pulsar.settings → lang). pulsar.lang — место, где он лежал до версии 1.2.
 
 const store = (() => { try { return typeof localStorage !== 'undefined' ? localStorage : null; } catch (e) { return null; } })();
-export const choice = () => (store && store.getItem(KEY)) || 'auto';
+export function choice() {
+  if (!store) return 'auto';
+  let v = null;
+  try { v = (JSON.parse(store.getItem('pulsar.settings') || '{}') || {}).lang; } catch (e) { /* испорченная запись */ }
+  return v || store.getItem('pulsar.lang') || 'auto';
+}
 
-function detect() {
-  const c = choice();
-  if (c !== 'auto') return c;
+export function systemLang() {
   if (typeof document === 'undefined') return 'ru';   // проверки на Node: русский
   const list = typeof navigator !== 'undefined' ? (navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language]) : [];
   for (const l of list) {
     const code = String(l || '').slice(0, 2).toLowerCase();
+    if (code === 'be') return 'ru';
     if (code === 'ru' || ORDER.includes(code)) return code;
   }
   return 'en';
 }
 
-export let lang = detect();
-let idx = ORDER.indexOf(lang);
+export const langOf = (c) => (c === 'ru' || ORDER.includes(c) ? c : systemLang());
+export const lang = langOf(choice());
+const idx = ORDER.indexOf(lang);
 
 const fill = (s, args) => (s.indexOf('{') < 0 ? s : s.replace(/\{\{|\}\}|\{(\d+)\}/g, (m, n) => (m === '{{' ? '{' : m === '}}' ? '}' : String(args[n]))));
 
@@ -45,30 +50,3 @@ export function tp(n, one, few, many) {
   return Math.abs(n) === 1 ? f[0] : f[f.length - 1];
 }
 
-export function setLang(code) {
-  if (store) { if (code === 'auto') store.removeItem(KEY); else store.setItem(KEY, code); }
-  location.reload();
-}
-
-// Готовая разметка index.html: тексты и подсказки переводятся один раз при запуске
-const ATTRS = ['title', 'placeholder', 'aria-label', 'data-tip', 'alt'];
-export function translateDom(root) {
-  if (idx < 0 || !root) return;
-  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  for (let n = w.nextNode(); n; n = w.nextNode()) {
-    const s = n.nodeValue, k = s.trim();
-    if (k && DICT[k] && DICT[k][idx]) n.nodeValue = s.replace(k, DICT[k][idx]);
-  }
-  for (const el of root.querySelectorAll('*')) {
-    for (const a of ATTRS) {
-      const v = el.getAttribute(a);
-      if (v && DICT[v.trim()] && DICT[v.trim()][idx]) el.setAttribute(a, DICT[v.trim()][idx]);
-    }
-  }
-}
-
-if (typeof document !== 'undefined') {
-  document.documentElement.lang = lang;
-  if (document.body) translateDom(document.body);
-  else document.addEventListener('DOMContentLoaded', () => translateDom(document.body), { once: true });
-}

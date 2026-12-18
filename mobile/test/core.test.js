@@ -9,7 +9,7 @@ import path from 'node:path';
 
 import { setPlatform } from '../src/core/platform.js';
 import { configure, MUSIC } from '../src/core/config.js';
-import { handle, upload, app, audioUrl, coverUrl } from '../src/core/server.js';
+import { handle, upload, app, audioUrl, coverUrl, previewUrl, wallpaperUrl } from '../src/core/server.js';
 import * as ly from '../src/core/lyrics.js';
 import * as tags from '../src/core/tags.js';
 import * as ms from './mock-services.js';
@@ -403,6 +403,53 @@ test('логика плеера на заглушках', async () => {
       check('ошибка не сети сразу остаётся ошибкой', c.state === 'error' && c.netTries === 0, c.view());
       check('«Повторить» перезапускает задачу с ошибкой', q.retry(c.id) && (await q.idle(5000)) && c.state === 'done', c.view());
     }
+
+    console.log('== прослушивание без скачивания');
+    const onDisk = async (rel) => fs.access(path.join(tmp, 'data', rel)).then(() => true, () => false);
+    const libSize = (await state()).tracks.length;
+    check('до загрузки адреса у трека нет', !previewUrl('1007'));
+    [s, d] = await call('POST', '/api/sc/preview', { sc_id: '1007' });
+    check('трек загружается во временный файл', s === 200 && previewUrl('1007').includes('preview/1007.m4a') && await onDisk('preview/1007.m4a'), [s, d]);
+    check('рядом лежит обложка для уведомления', await onDisk('preview/1007.jpg'));
+    check('в библиотеку он при этом не попадает', (await state()).tracks.length === libSize);
+    [s, d] = await call('POST', '/api/sc/preview', { sc_id: '1005' });
+    check('закрытый трек — понятная ошибка, а не тишина', s !== 200 && !!d.error && !previewUrl('1005'), [s, d]);
+
+    console.log('== «Моя волна»');
+    [s, d] = await call('GET', '/api/wave?n=10');
+    const own = new Set((await state()).tracks.map((t) => t.sc_id).filter(Boolean));
+    check('в волне нет треков из библиотеки и закрытых', s === 200 && d.tracks.every((t) => !own.has(t.sc_id) && t.sc_id !== '1005'), d);
+
+    console.log('== исполнитель и плейлист SoundCloud');
+    [s, d] = await call('GET', '/api/sc/users?q=aria');
+    check('поиск исполнителей', s === 200 && d.results[0].id === '777' || d.results[0].id === 777, d);
+    [s, d] = await call('GET', '/api/sc/user/777');
+    check('профиль', s === 200 && JSON.stringify(d).includes('Aria Vale'), d);
+    for (const [tab, key] of [['tracks', 'tracks'], ['popular', 'tracks'], ['albums', 'sets'], ['playlists', 'sets'], ['reposts', 'tracks'], ['likes', 'tracks'], ['related', 'users']]) {
+      [s, d] = await call('GET', `/api/sc/user/777/${tab}`);
+      check(`вкладка «${tab}» не пустая`, s === 200 && d[key].length > 0, d);
+    }
+    [s, d] = await call('GET', '/api/sc/playlist/52');
+    check('плейлист открывается целиком', s === 200 && d.tracks.length === 2, d);
+
+    console.log('== история и статистика');
+    const ts = Math.floor(Date.now() / 1000);
+    check('меньше 5 секунд не записывается', (await call('POST', '/api/history', { tid: nr.id, title: 'Neon Rain', secs: 3, dur: 6, ts }))[1].ok === false);
+    for (let i = 0; i < 3; i++) await call('POST', '/api/history', { tid: nr.id, title: 'Neon Rain', artist: 'Aria Vale', secs: 100, dur: 100, ctx: 'lib', ts: ts - i });
+    [s, d] = await call('GET', '/api/stats?range=all');
+    check('время и прослушивания посчитаны', s === 200 && d.totals.secs === 300 && d.totals.plays === 3, d.totals);
+    await app.db.flush();
+    check('история на диске, по строке на прослушивание', (await fs.readFile(path.join(tmp, 'data', 'history.jsonl'), 'utf8')).trim().split('\n').length === 3);
+
+    console.log('== галерея обоев');
+    [s, d] = await call('PUT', '/api/wallpapers', ms.FIX.big);
+    const wid = d.id;
+    check('обои добавлены', s === 200 && !!wallpaperUrl(wid) && (await call('GET', '/api/wallpapers'))[1].items.length === 1, [s, d]);
+    [s] = await call('PUT', `/api/wallpapers/${wid}/thumb`, ms.FIX.cover);
+    check('миниатюра сохранена', s === 200 && wallpaperUrl(wid, true) !== wallpaperUrl(wid));
+    check('не картинка не принимается', (await call('PUT', '/api/wallpapers', ascii('hello world, not an image')))[0] !== 200);
+    await call('DELETE', `/api/wallpapers/${wid}`);
+    check('обои удалены', (await call('GET', '/api/wallpapers'))[1].items.length === 0 && !(await fs.readdir(path.join(tmp, 'data', 'wallpapers'), { recursive: true })).some((n) => n.includes(wid)));
 
     console.log('== плейлисты и сохранение на диск');
     [s, d] = await call('POST', '/api/playlists', { name: 'Мой', ids: [nr.id, localId] });

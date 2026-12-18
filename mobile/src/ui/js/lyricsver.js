@@ -4,7 +4,7 @@ import { S, updateTrack, refresh } from './store.js';
 import { h, icon, fmtTime, toast, bus } from './util.js';
 import { modal } from './ui.js';
 import * as lyrics from './lyrics.js';
-import { T } from '../../i18n/index.js';
+import { t as T, DS } from './i18n.js';
 
 const isCur = (t) => S.cur && S.cur.id === t.id;
 const scaleOf = (t) => { const v = Number(t.lyr_scale); return v > 0.4 && v < 2.5 ? v : 1; };
@@ -22,10 +22,10 @@ export function open(t, preset) {
   const paintInfo = () => {
     const rec = t.lyr_dur || 0, dd = rec ? (t.duration || 0) - rec : 0;
     info.replaceChildren(
-      h('div', {}, h('span', { class: 'k' }, T('Сейчас')), h('b', {}, t.lyrics === 'synced' || t.lyrics === 'plain' ? (t.lyr_match || T('без названия')) : T('текста нет'))),
+      h('div', {}, h('span', { class: 'k' }, T('Сейчас')), h('b', {}, t.lyrics === 'synced' || t.lyrics === 'plain' ? (t.lyr_match === 'вручную' ? T('вручную') : t.lyr_match || T('без названия')) : T('текста нет'))),
       t.lyrics === 'synced' || t.lyrics === 'plain' ? h('div', {}, h('span', { class: 'k' }, T('Тайминги')), t.lyrics === 'synced' ? T('есть, строки идут под музыку') : T('нет, прокрутка приблизительная')) : null,
-      rec ? h('div', {}, h('span', { class: 'k' }, T('Длительность')), T('трек {0}, текст рассчитан на {1}', fmtTime(t.duration), fmtTime(rec)),
-        Math.abs(dd) > 3 && Math.abs(scaleOf(t) - 1) < 0.02 ? h('span', { class: 'warn' }, T(' (разница {0} с: возможно, другая версия)', Math.abs(Math.round(dd)))) : null) : null);
+      rec ? h('div', {}, h('span', { class: 'k' }, T('Длительность')), T('трек {a}, текст рассчитан на {b}', { a: fmtTime(t.duration), b: fmtTime(rec) }),
+        Math.abs(dd) > 3 && Math.abs(scaleOf(t) - 1) < 0.02 ? h('span', { class: 'warn' }, T(' (разница {n} с: возможно, другая версия)', { n: Math.abs(Math.round(dd)) })) : null) : null);
   };
 
   const apply = async (v) => {
@@ -38,7 +38,7 @@ export function open(t, preset) {
     scaleBox.replaceChildren();
     if (t.lyrics !== 'synced') return;
     const k = scaleOf(t), rec = t.lyr_dur || 0, dur = t.duration || 0;
-    const txt = Math.abs(k - 1) < 0.0005 ? T('без изменений') : T('×{0} ({1}: трек {2} на {3}%)', k.toFixed(3).replace('.', ','), k < 1 ? T('строки идут раньше') : T('строки идут позже'), k < 1 ? T('быстрее') : T('медленнее'), Math.abs(Math.round((1 / k - 1) * 100)));
+    const txt = Math.abs(k - 1) < 0.0005 ? T('без изменений') : `×${k.toFixed(3).replace('.', DS)} (${T(k < 1 ? 'строки идут раньше: трек быстрее на {n}%' : 'строки идут позже: трек медленнее на {n}%', { n: Math.abs(Math.round((1 / k - 1) * 100)) })})`;
     scaleBox.append(
       h('div', { class: 'lv-h' }, T('Подгонка таймкодов')),
       h('p', {}, T('Нужна, если текст «убегает» или отстаёт всё сильнее к концу трека. Так бывает у speed up и slowed версий, а также у ремастеров. Обычный сдвиг на пол-секунды делается кнопками − и + на экране «Сейчас играет».')),
@@ -71,7 +71,7 @@ export function open(t, preset) {
     status.textContent = head;
     list.replaceChildren(...items.map((c) => {
       const same = current && (current === `${c.artist} – ${c.title}` || current === `${c.artist} – ${c.title} (${c.source})`);
-      const dd = c.dd == null ? '' : c.dd <= 2 ? T('длительность совпадает') : T('длительность отличается на {0} с', Math.round(c.dd));
+      const dd = c.dd == null ? '' : c.dd <= 2 ? T('длительность совпадает') : T('длительность отличается на {n} с', { n: Math.round(c.dd) });
       const b = h('button', { class: 'btn sm' + (c.ok && !same ? ' primary' : ''), type: 'button', onclick: () => pick(c, b) }, same ? T('Выбран') : T('Выбрать'));
       if (same) b.disabled = true;
       return h('div', { class: 'lv-item' + (same ? ' cur' : '') },

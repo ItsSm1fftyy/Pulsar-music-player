@@ -1,6 +1,6 @@
 // Меню, диалоги.
 import { h, icon, $ } from './util.js';
-import { T } from '../../i18n/index.js';
+import { t as T } from './i18n.js';
 
 // ---- контекстное меню
 let openMenu = null, scrim = null;

@@ -203,6 +203,29 @@ export function guessFromName(name) {
   return ['', stem];
 }
 
+// Расширение по содержимому, а не по имени. null — не узнали.
+export function sniffExt(b) {
+  const s = (a, z) => latin(b, a, z);
+  if (s(0, 4) === 'OggS') return latin(b, 0, 200).includes('OpusHead') ? '.opus' : '.ogg';
+  if (s(4, 8) === 'ftyp') return '.m4a';
+  if (b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return '.webm';
+  if (s(0, 4) === 'fLaC') return '.flac';
+  if (s(0, 4) === 'RIFF' && s(8, 12) === 'WAVE') return '.wav';
+  if (b[0] === 0xff && (b[1] & 0xf6) === 0xf0) return '.aac';   // ADTS: у mp3 в этих битах слой ≠ 0
+  if (s(0, 3) === 'ID3' || (b[0] === 0xff && (b[1] & 0xe0) === 0xe0)) return '.mp3';
+  return null;
+}
+
+// Файл начинается с ID3, а за ним не mp3 (старые версии для ПК так сохраняли AAC). Плеер такой файл не открывает.
+// Возвращает { skip, ext } или null.
+export function foreignBehindId3(b) {
+  if (b.length < 10 || latin(b, 0, 3) !== 'ID3') return null;
+  const skip = 10 + syncsafe(b, 6) + (b[5] & 0x10 ? 10 : 0);
+  if (skip >= b.length) return null;
+  const ext = sniffExt(b.subarray(skip, skip + 256));
+  return ext && ext !== '.mp3' ? { skip, ext } : null;
+}
+
 export const isPng = (data) => !!data && data[0] === 0x89 && data[1] === 0x50 && data[2] === 0x4e && data[3] === 0x47;
 
 // ID3v2.3: чтобы скачанные файлы выглядели нормально и в других плеерах

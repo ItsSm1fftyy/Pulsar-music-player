@@ -6,7 +6,7 @@
 //
 // Регулярные выражения Python понимают \w и \b для любых букв, а в JavaScript только для латиницы.
 // Поэтому \b здесь заменён на W_B (граница слова с учётом кириллицы), а \w на [\p{L}\p{N}_].
-import { P, NetError } from './platform.js';
+import { P, NetError, sleep } from './platform.js';
 import { config } from './config.js';
 import { ratio as seqRatio } from './difflib.js';
 import { T } from '../i18n/index.js';
@@ -117,7 +117,7 @@ async function get(path, params) {
   const url = `${config.LRC_BASE}${path}?${qs(params)}`;
   let r;
   try {
-    r = await P.http.request({ url, headers: { 'User-Agent': config.UA_LRC, Accept: 'application/json' }, type: 'text', timeout: 15000 });
+    r = await P.http.request({ url, headers: { 'User-Agent': config.UA_LRC, Accept: 'application/json' }, type: 'text', timeout: 8000 });
   } catch (e) {
     if (e instanceof NetError) throw new LyricsError(T('Нет связи с LRCLIB: {0}', e.message));
     throw e;
@@ -190,7 +190,8 @@ const hasText = (c) => !!c && typeof c === 'object' && !Array.isArray(c) && !c.i
 
 // Возвращает { kind: synced|plain|none, text, match, id, duration }.
 // more: если в LRCLIB нет текста с таймингами, искать и на других сайтах (findMore).
-export async function find(title, artist = '', album = '', duration = 0, uploader = '', more = false) {
+export async function find(title, artist = '', album = '', duration = 0, uploader = '', more = false, budget = 6000) {
+  const t0 = Date.now();
   const ctx = context(title, artist, duration, uploader);
   const prs = ctx.pairs;
   let best = null, bestEv = null, answered = 0, lastErr = null;
@@ -210,32 +211,30 @@ export async function find(title, artist = '', album = '', duration = 0, uploade
       throw e;
     }
   };
-  const done = (threshold) => best !== null && !!best.syncedLyrics && bestEv.score >= threshold;
+  const done = () => best !== null && !!best.syncedLyrics && bestEv.score >= 1;
 
+  // Все запросы к LRCLIB уходят сразу, ответы разбираются по порядку: от точных к общим
+  const jobs = [];
   for (const [a, t] of prs.slice(0, 3)) {
     if (!a) continue;
     const p = { track_name: t, artist_name: a };
     if (album) p.album_name = album;
     if (duration && !ctx.speed) p.duration = pyRound(Number(duration));  // у ускоренной версии длительность другая
-    const r = await call('/api/get', p);
-    if (r && typeof r === 'object' && !Array.isArray(r)) consider([r]);
-    if (done(1.1)) break;
+    jobs.push(['get', call('/api/get', p)]);
   }
-  if (!done(1.0)) {
-    for (const [a, t] of prs) {
-      const p = { track_name: t };
-      if (a) p.artist_name = a;
-      consider(await call('/api/search', p));
-      if (done(1.0)) break;
-    }
-  }
-  if (best === null && prs.length) {
-    const [a, t] = prs[0];
-    consider(await call('/api/search', { q: `${a} ${t}`.trim() }));
-  }
+  for (const [a, t] of prs) jobs.push(['search', call('/api/search', a ? { track_name: t, artist_name: a } : { track_name: t })]);
+  if (prs.length) jobs.push(['q', call('/api/search', { q: prs[0].join(' ').trim() })]);
+  // другие сайты тоже стартуют сразу, но нужны, только если в LRCLIB нет текста с таймингами
+  const extraP = more ? findMore(title, artist, duration, false).catch(() => null) : null;
+  for (const [, p] of jobs) p.catch(() => {});
 
-  if (more && (best === null || !best.syncedLyrics)) {
-    const extra = await findMore(title, artist, duration, best !== null);
+  for (const [kind, p] of jobs) {
+    const r = await p;
+    if (kind === 'get') { if (r && typeof r === 'object' && !Array.isArray(r)) consider([r]); } else if (kind === 'search' || best === null) consider(r);
+    if (done()) break;   // хороший текст с таймингами есть: остальные ответы не ждём
+  }
+  if (extraP && (best === null || !best.syncedLyrics)) {   // ждём не дольше budget с начала поиска
+    const extra = await Promise.race([extraP, sleep(Math.max(200, budget - (Date.now() - t0))).then(() => null)]);
     if (extra && (best === null || extra.kind === 'synced')) return extra;
   }
   if (!answered && lastErr) throw lastErr;

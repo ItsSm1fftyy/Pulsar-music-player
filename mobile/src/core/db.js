@@ -2,7 +2,7 @@
 // Библиотека небольшая (тысячи треков — это сотни килобайт), интерфейс и так получает её целиком,
 // поэтому она живёт в памяти и сохраняется на диск с небольшой задержкой после изменений.
 import { P } from './platform.js';
-import { DB_FILE } from './config.js';
+import { DB_FILE, HISTORY_FILE } from './config.js';
 
 const DEFAULTS = {
   title: '', artist: '', album: '', duration: 0, file: '', cover: 0, // 0 нет, 1 оригинал (нужно ужать), 2 готово (маленькая копия 96–100 px), 3 готово (маленькая копия 300 px)
@@ -16,7 +16,7 @@ const DEFAULTS = {
   vol: null,       // своя громкость трека (0…1); null — общая громкость
 };
 const TRACK_COLS = Object.keys(DEFAULTS);
-const PUBLIC = ['id', 'title', 'artist', 'album', 'duration', 'cover', 'source', 'sc_url', 'added', 'plays', 'fav', 'lyrics',
+const PUBLIC = ['id', 'title', 'artist', 'album', 'duration', 'cover', 'source', 'sc_id', 'sc_url', 'added', 'plays', 'fav', 'lyrics',
   'lyr_off', 'lyr_scale', 'lyr_match', 'lyr_dur', 'fx', 'vol'];
 
 const now = () => Math.floor(Date.now() / 1000);
@@ -43,8 +43,10 @@ export function normalizeSpace(s) {
   if (!s || typeof s !== 'object' || Array.isArray(s)) return null;
   const f = (k, lo, hi, def) => { const x = num(s[k] ?? def); return Number.isNaN(x) ? def : r(clamp(x, lo, hi), 3); };
   const out = { width: f('width', 0, 1, 0), echo: f('echo', 0, 1, 0), echoTime: f('echoTime', 0.05, 1, 0.32),
-    orbit: f('orbit', 0, 1, 0), orbitSec: f('orbitSec', 2, 30, 8) };
-  return out.width > 0.005 || out.echo > 0.005 || out.orbit > 0.005 ? out : null;
+    orbit: f('orbit', 0, 1, 0), orbitSec: f('orbitSec', 2, 30, 8),
+    // положение источника звука вокруг головы: x — лево/право, z — спереди (минус) или сзади (плюс)
+    place: !!s.place, x: f('x', -1, 1, 0), z: f('z', -1, 1, -0.7) };
+  return out.width > 0.005 || out.echo > 0.005 || out.orbit > 0.005 || out.place ? out : null;
 }
 
 // Свой эквалайзер трека: 10 полос в дБ, предусилитель, включён ли, имя пресета. null, если его нет.
@@ -60,6 +62,8 @@ export class DB {
   constructor() {
     this.tracks = new Map();
     this.pls = new Map();   // id → { id, name, sc_url, created, items: [{ t, pos }] }
+    this.heard = new Map();    // «Моя волна»: sc_id → { artist, verdict (−1 — не нравится), ts }
+    this.history = [];         // история прослушиваний для раздела «Статистика»
     this.nextTrack = 1;
     this.nextPl = 1;
     this.rev = 1;
@@ -68,18 +72,22 @@ export class DB {
   }
 
   async load() {
+    await this._loadHistory();
     let raw = await P.fs.readText(DB_FILE);
     if (!raw) raw = await P.fs.readText(DB_FILE + '.tmp');  // сохранение прервалось между записью и переименованием
     if (!raw) return;
     const d = JSON.parse(raw);
     for (const t of d.tracks || []) this.tracks.set(t.id, { ...DEFAULTS, ...t });
     for (const p of d.playlists || []) this.pls.set(p.id, { sc_url: null, created: 0, items: [], ...p });
+    for (const [id, artist, verdict, ts] of d.heard || []) this.heard.set(id, { artist, verdict, ts });
     this.nextTrack = Math.max(d.nextTrack || 1, ...[...this.tracks.keys()].map((x) => x + 1), 1);
     this.nextPl = Math.max(d.nextPl || 1, ...[...this.pls.keys()].map((x) => x + 1), 1);
   }
 
-  _changed() {
-    this.rev += 1;
+  _changed() { this.rev += 1; this._dirty(); }
+
+  // Сохранить чуть позже. rev не меняется: интерфейсу перечитывать библиотеку незачем.
+  _dirty() {
     clearTimeout(this._timer);
     this._timer = setTimeout(() => { this.flush(); }, 400);
   }
@@ -89,12 +97,50 @@ export class DB {
     clearTimeout(this._timer);
     this._timer = null;
     const snapshot = JSON.stringify({ v: 1, nextTrack: this.nextTrack, nextPl: this.nextPl,
-      tracks: [...this.tracks.values()], playlists: [...this.pls.values()] });
+      tracks: [...this.tracks.values()], playlists: [...this.pls.values()],
+      heard: [...this.heard].map(([id, h]) => [id, h.artist, h.verdict, h.ts]) });
     this._saving = this._saving.then(async () => {
       await P.fs.write(DB_FILE + '.tmp', snapshot);
       await P.fs.rename(DB_FILE + '.tmp', DB_FILE);
     }).catch((e) => { console.error('Не удалось сохранить библиотеку', e); });
     return this._saving;
+  }
+
+  // ---- история прослушиваний. Записи только добавляются, поэтому лежат отдельным файлом построчно:
+  // так телефон не переписывает всю библиотеку после каждого трека.
+  async _loadHistory() {
+    const raw = await P.fs.readText(HISTORY_FILE);
+    for (const line of (raw || '').split('\n')) {
+      if (!line) continue;
+      try { const x = JSON.parse(line); if (x && x.ts) this.history.push(x); } catch (e) { /* строка оборвалась при закрытии */ }
+    }
+    this.history.sort((a, b) => a.ts - b.ts);
+  }
+
+  addHistory(rec) {
+    const h = this.history;
+    let i = h.length;
+    while (i > 0 && h[i - 1].ts > rec.ts) i--;
+    h.splice(i, 0, rec);
+    const line = JSON.stringify(rec) + '\n';
+    this._saving = this._saving.then(async () => {
+      if (await P.fs.exists(HISTORY_FILE)) await P.fs.append(HISTORY_FILE, line); else await P.fs.write(HISTORY_FILE, line);
+    }).catch((e) => { console.error('Не удалось записать историю', e); });
+    return this._saving;
+  }
+
+  // ---- «Моя волна»: что уже слушали или отклонили. Отказ сильнее прослушивания.
+  markHeard(scId, artist = '', verdict = 0) {
+    const old = this.heard.get(scId);
+    this.heard.set(scId, { artist, verdict: Math.min(old ? old.verdict : 0, verdict), ts: now() });
+    this._dirty();
+  }
+
+  resetHeard(dislikes) {
+    let n = 0;
+    for (const [id, h] of [...this.heard]) if (dislikes ? h.verdict < 0 : h.verdict === 0) { this.heard.delete(id); n += 1; }
+    this._dirty();
+    return n;
   }
 
   // ---- треки

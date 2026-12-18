@@ -4,7 +4,7 @@ import { get, post } from './api.js';
 import { S, refresh } from './store.js';
 import { $, h, icon, bus, toast, plural } from './util.js';
 import * as covers from './covers.js';
-import { T } from '../../i18n/index.js';
+import { t as T } from './i18n.js';
 
 let polling = false, poke = false, first = true, lastActive = 0, okCount = 0;
 const seen = new Set();
@@ -33,11 +33,11 @@ function announce(d) {
     if (j.state === 'done' || j.state === 'error' || j.state === 'cancelled') seen.add(j.id + j.state);
     if (first) continue;  // старые задачи после перезагрузки страницы не пересказываем
     if (j.state === 'error') toast(`${j.title}: ${j.error}`, 'err', 8000);
-    else if (j.state === 'done' && j.kind === 'download' && j.stage !== T('Уже в библиотеке')) okCount += 1;
+    else if (j.state === 'done' && j.kind === 'download' && !j.dupe) okCount += 1;
   }
   first = false;
   if (d.active === 0 && lastActive > 0 && okCount > 0) {
-    toast(okCount === 1 ? T('Трек добавлен в библиотеку') : T('Добавлено {0} {1}', okCount, plural(okCount, 'трек', 'трека', 'треков')), 'ok');
+    toast(okCount === 1 ? T('Трек добавлен в библиотеку') : T('Добавлено {n}', { n: `${okCount} ${plural(okCount, 'трек', 'трека', 'треков')}` }), 'ok');
     okCount = 0;
   }
   lastActive = d.active;
@@ -48,7 +48,7 @@ const STATE = { queued: T('В очереди'), cancelled: T('Отменено')
 function paint() {
   const btn = $('#jobs-btn'), n = S.jobsActive;
   btn.classList.toggle('busy', n > 0);
-  $('#jobs-label').textContent = n > 0 ? T('Загрузки: {0}', n) : T('Загрузки');
+  $('#jobs-label').textContent = n > 0 ? T('Загрузки: {n}', { n }) : T('Загрузки');
   if (!$('#jobs-pop').classList.contains('open')) return;
   const list = $('#j-list');
   const jobs = S.jobs.slice().reverse();

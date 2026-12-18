@@ -1,6 +1,6 @@
 // Адреса внешних сервисов и общие константы (как pulsar/config.py).
 // Адреса можно подменить через configure(): так проверки идут на заглушки.
-export const VERSION = '1.1.0-android';
+export const VERSION = '1.2.0-android';
 
 export const config = {
   SC_SITE: 'https://soundcloud.com',
@@ -22,7 +22,11 @@ export const MUSIC = 'music';
 export const COVERS = 'covers';
 export const LYRICS = 'lyrics';
 export const TMP = 'tmp';
+export const PREVIEW = 'preview';         // треки, которые слушают без скачивания
+export const WALLPAPERS = 'wallpapers';   // галерея обоев
+export const THUMBS = 'wallpapers/thumbs';
 export const DB_FILE = 'library.json';
+export const HISTORY_FILE = 'history.jsonl';   // история прослушиваний: одна запись — одна строка
 export const SETTINGS_FILE = 'settings.json';
 export const CID_FILE = 'sc_client_id.txt';
 

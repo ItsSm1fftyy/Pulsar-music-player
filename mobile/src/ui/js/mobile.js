@@ -16,7 +16,7 @@ import * as fxpanel from './fxpanel.js';
 import * as theme from './theme.js';
 import { toggleJobs } from './jobs.js';
 import * as api from './api.js';
-import { T } from '../../i18n/index.js';
+import { t as T } from './i18n.js';
 
 const native = Capacitor.isNativePlatform();
 const phone = matchMedia('(max-width: 760px)');
@@ -43,7 +43,7 @@ function send(extra = {}) {
   if (!native || !cur) return;
   stopped = false;
   Media.update({
-    playing: !audio.paused && !audio.ended,
+    playing: player.isPlaying(),
     position: audio.currentTime || 0,
     duration: isFinite(audio.duration) ? audio.duration : cur.duration || 0,
     rate: audio.playbackRate || 1,
@@ -58,18 +58,22 @@ function onTrack(t) {
     if (!stopped) { stopped = true; Media.stop().catch(() => {}); }
     return;
   }
-  send({ title: t.title, artist: artistOf(t), album: t.album || '', artwork: t.cover ? `covers/${t.id}.jpg` : '', position: 0 });
+  send({ title: t.title, artist: artistOf(t), album: t.album || '', artwork: artOf(t), position: 0 });
 }
+// картинка уведомления — файл в памяти приложения; у трека без скачивания он появляется вместе со звуком
+const artOf = (t) => (!t.cover ? '' : !t.remote ? `covers/${t.id}.jpg` : api.audioUrl(t.id) ? api.previewArt(t) : '');
 
 if (native) {
   bus.on('track', onTrack);
   // обложку ужали уже после начала трека: обновим картинку
   bus.on('cover-ready', (id) => { if (cur && cur.id === id) send({ artwork: `covers/${id}.jpg` }); });
+  bus.on('remote-ready', (t) => { if (cur === t) send({ artwork: artOf(t) }); });
+  bus.on('state', () => send());   // пока трек загружается, событий у самого звука нет
   for (const ev of ['play', 'pause', 'seeked', 'ratechange', 'durationchange', 'ended']) audio.addEventListener(ev, () => send());
 
   Media.addListener('action', ({ action, position }) => {
-    if (action === 'play') { if (player.track()) audio.play().catch(() => {}); else player.toggle(); }
-    else if (action === 'pause') audio.pause();
+    if (action === 'play') { if (!player.isPlaying()) player.toggle(); }
+    else if (action === 'pause') { if (player.isPlaying()) player.toggle(); }
     else if (action === 'next') player.next();
     else if (action === 'prev') player.prev();
     else if (action === 'seek' && typeof position === 'number') { player.seek(position); send(); }
@@ -85,9 +89,9 @@ if (native) {
 }
 
 // ---------------------------------------------------------------- вкладки внизу
-const TABS = [['library', 'home', T('Главная')], ['sc', 'search', T('Поиск')], ['playlists', 'list', T('Плейлисты')], ['favs', 'heart', T('Мне нравится')]];
+const TABS = [['library', 'home', T('Главная')], ['wave', 'radio', T('Волна')], ['sc', 'search', T('Поиск')], ['playlists', 'list', T('Плейлисты')], ['favs', 'heart', T('Любимые')]];
 const routeNow = () => (location.hash.slice(2) || 'library').split('?')[0];
-const tabOf = (r) => (r.startsWith('pl/') ? 'playlists' : r);
+const tabOf = (r) => (r.startsWith('pl/') ? 'playlists' : /^(artist|scset)\//.test(r) ? 'sc' : r === 'stats' ? 'library' : r);
 
 const tabs = h('nav', { id: 'm-tabs', 'aria-label': T('Разделы') });
 for (const [route, ic, label] of TABS) {
@@ -337,6 +341,8 @@ function goBack() {
   if (isOpen('#settings.open') || isOpen('#np.open') || isOpen('#side.open')) { escape(); return true; }
   const r = routeNow();
   if (r.startsWith('pl/')) { location.replace('#/playlists'); return true; }
+  // профиль и альбом открывают из поиска, волны или друг из друга: возвращаемся туда, откуда пришли
+  if (/^(artist|scset)\//.test(r)) { if (history.length > 1) history.back(); else location.replace('#/sc'); return true; }
   if (r !== 'library') { location.replace('#/library'); return true; }
   return false;
 }
