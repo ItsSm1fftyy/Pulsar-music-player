@@ -74,6 +74,7 @@ const views = new Set();
 const probe = h('span', { style: { display: 'none' } });
 const color = (name) => { if (!probe.isConnected) document.body.append(probe); probe.style.color = `var(${name})`; return getComputedStyle(probe).color; };
 const share = () => { const d = durationNow() || (S.cur && S.cur.duration) || 0; return d > 0 ? Math.max(0, Math.min(1, audio.currentTime / d)) : 0; };
+const light = () => document.documentElement.dataset.light === '1';  // на светлой теме дорожка темнее, иначе её не видно
 const dpr = () => Math.min(window.devicePixelRatio || 1, isLow() ? 1 : 2);
 function sweep(full) {
   if (document.hidden && !full) return;
@@ -138,7 +139,7 @@ export function mountRecord(host) {
   let geo = null, base = null, done = null, upto = 0, pal = null, art = null, artKey = null, trim = 0;
 
   const paintArt = async () => {
-    const t = S.cur, url = t ? coverUrl(t, false) : '', key = t ? t.id + '|' + url + '|' + (t.cover || 0) : '';
+    const t = S.cur, url = t ? coverUrl(t, false) : '', key = t ? [t.id, url, t.cover || 0, light()].join('|') : '';
     if (key === artKey) return;
     artKey = key; art = null; pal = null;
     if (!t || !url || (!t.remote && !(t.cover >= 2))) { v.draw(true); return; }
@@ -163,7 +164,7 @@ export function mountRecord(host) {
           const u = Math.pow((px[i] + px[i + 1] + px[i + 2]) / 765, 2) * (.04 + (hi - lo) / (hi + 1)) + 1e-5;  // яркие и цветные точки весомее белых
           r += px[i] * u; g += px[i + 1] * u; b += px[i + 2] * u;
         }
-        const l = 235 / Math.max(r, g, b, 1e-6), f = (z) => Math.min(255, Math.round(z * l));
+        const l = (light() ? 165 : 235) / Math.max(r, g, b, 1e-6), f = (z) => Math.min(255, Math.round(z * l));
         out.push(`rgb(${f(r)} ${f(g)} ${f(b)})`);
       }
       return out;
