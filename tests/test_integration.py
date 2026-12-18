@@ -20,7 +20,7 @@ fix = ms.make_fixtures(os.path.join(tmp, "fix"))
 base, _mock = ms.start()
 os.environ.update(PULSAR_DATA=os.path.join(tmp, "data"), PULSAR_SC_SITE=base, PULSAR_SC_API=base, PULSAR_LRC=base, PULSAR_NETEASE=base, PULSAR_OVH=base,
                   PULSAR_YTDLP="%s %s" % (sys.executable, os.path.join(ROOT, "tests", "fake_ytdlp.py")),
-                  FAKE_TONE=fix["tone"])
+                  FAKE_TONE=fix["tone"], FAKE_CLIP=fix["clip"])
 
 from pulsar import app, config, tags  # noqa: E402
 
@@ -460,6 +460,122 @@ check("внешний файл остаётся на диске", os.path.exists
 s, d, _ = call("DELETE", "/api/tracks/%d" % local_id)
 check("файл из папки программы удалён", len(os.listdir(config.MUSIC)) == files_before - 1)
 check("обложка удалена", not os.path.exists(os.path.join(config.COVERS, "%d.jpg" % local_id)))
+
+print("== новая музыка без скачивания")
+lib_sc = {t.get("sc_id") for t in state()["tracks"] if t.get("sc_id")}
+check("sc_id трека виден интерфейсу", "1001" in lib_sc, lib_sc)
+s, d, _ = call("GET", "/api/wave?n=10")
+ids = [x["sc_id"] for x in d["tracks"]]
+check("волна: только треки не из библиотеки", s == 200 and ids and not (set(ids) & lib_sc), (s, ids))
+check("волна: без превью-фрагментов и треков без потока", "2006" not in ids and "1006" not in ids, ids)
+per = {}
+for x in d["tracks"]:
+    per[x["artist"]] = per.get(x["artist"], 0) + 1
+check("волна: не больше двух треков одного автора", max(per.values()) <= 2, per)
+check("волна: у трека есть причина", all(x["reason"] for x in d["tracks"]), d["tracks"][:1])
+s, d2, _ = call("POST", "/api/wave/heard", {"sc_id": "2001", "artist": "Lumen Drift"})
+s, d3, _ = call("POST", "/api/wave/heard", {"sc_id": "2004", "artist": "Okra Tide", "dislike": True})
+ids2 = set()
+for _ in range(4):
+    ids2 |= {x["sc_id"] for x in call("GET", "/api/wave?n=10")[1]["tracks"]}
+check("волна: прослушанное и автор с «не нравится» больше не попадаются", "2001" not in ids2 and not ({"2003", "2004", "2005"} & ids2), ids2)
+check("волна: остальное на месте", {"2002", "2007"} <= ids2, ids2)
+
+t0 = time.time()
+s, body, hd = call("GET", "/api/sc/stream/2007")
+check("прослушивание: поток mp3 без скачивания в библиотеку", s == 200 and len(body) > 1000 and hd.get("Content-Type") == "audio/mpeg", (s, len(body)))
+check("прослушивание: сразу известен полный размер (длительность и перемотка)", hd.get("Content-Length") == str(len(body)) and hd.get("Accept-Ranges") == "bytes", dict(hd))
+check("прослушивание: файл в кэше, в библиотеке трека нет", os.path.exists(os.path.join(config.PREVIEW, "2007.mp3.done")) and "2007" not in {t.get("sc_id") for t in state()["tracks"]})
+s, body2, hd2 = call("GET", "/api/sc/stream/2007", headers={"Range": "bytes=100-"})
+check("прослушивание: готовый файл перематывается (Range)", s == 206 and body2 == body[100:], (s, len(body2)))
+s, body3, hd3 = call("GET", "/api/sc/stream/2003", headers={"Range": "bytes=500-"})
+check("прослушивание HLS: перемотка в ещё не открытый трек", s == 206 and hd3.get("Content-Range", "").startswith("bytes 500-"), (s, dict(hd3)))
+s, body3, _ = call("GET", "/api/sc/stream/2003")
+check("прослушивание: трек только с HLS тоже играет", s == 200 and len(body3) > 1000, (s, len(body3)))
+s, e, _ = call("GET", "/api/sc/stream/1005")
+check("прослушивание: закрытый трек — понятная ошибка", s == 502 and e.get("error"), (s, e))
+ms.CTL["slow"] = True
+t0 = time.time()
+s, part, hd = call("GET", "/api/sc/stream/2005", headers={"Range": "bytes=0-1023"})
+first = time.time() - t0
+check("недокачанный трек: первый кусок сразу, с полным размером", s == 206 and len(part) == 1024 and hd.get("Content-Range", "").endswith("/%d" % os.path.getsize(fix["tone"])) and first < 2.0, (s, dict(hd), first))
+s, tail, hd = call("GET", "/api/sc/stream/2005", headers={"Range": "bytes=40000-"})
+check("недокачанный трек: перемотка дальше докачанного ждёт и отдаёт нужный кусок", s == 206 and tail == open(fix["tone"], "rb").read()[40000:], (s, len(tail)))
+ms.CTL["slow"] = False
+calls_before = len(ms.CTL["calls"])
+s, d, _ = call("POST", "/api/sc/add", {"sc_id": "2007", "title": "Night Ferry", "artist": "Mira Kell"})
+jobs = wait_jobs()
+j = [x for x in jobs if x["id"] == d["job"]][0]
+cdn = [c for c in ms.CTL["calls"][calls_before:] if c.startswith("/cdn/2007")]
+check("скачать после прослушивания: файл берётся из кэша", j["state"] == "done" and not cdn, (j, cdn))
+t = [x for x in state()["tracks"] if x.get("sc_id") == "2007"]
+check("скачанный трек в библиотеке, с тегами", t and t[0]["artist"] == "Mira Kell", t)
+if t:
+    s, a, _ = call("GET", "/api/audio/%d" % t[0]["id"])
+    check("в файле звук из кэша и ID3", a[:3] == b"ID3" and a.endswith(body[-500:]))
+
+print("== поиск исполнителей")
+s, d, _ = call("GET", "/api/sc/users?q=lumen")
+check("поиск исполнителей", s == 200 and [u["name"] for u in d["results"]] == ["Lumen Drift"] and d["results"][0]["avatar"].endswith("-t200x200.jpg"), d)
+s, d, _ = call("GET", "/api/sc/user/778")
+check("страница исполнителя: популярные треки", s == 200 and d["user"]["name"] == "Lumen Drift" and [x["sc_id"] for x in d["tracks"]] == ["2001", "2002", "2006"], d)
+check("страница исполнителя: фрагменты помечены", [x["snip"] for x in d["tracks"]] == [False, False, True])
+s, d, _ = call("GET", "/api/sc/user/777")
+check("исполнитель: что уже в библиотеке, отмечено", any(x["lib"] for x in d["tracks"]), d["tracks"])
+
+print("== текст для трека без скачивания")
+s, d, _ = call("GET", "/api/lyrics/lookup?title=Neon%20Rain&artist=Aria%20Vale&duration=6")
+check("текст находится по названию и исполнителю", s == 200 and d["kind"] == "synced" and "Rain on the glass" in d["text"], d)
+s, d, _ = call("GET", "/api/lyrics/lookup?title=Totally%20Nothing&artist=Nobody&duration=6")
+check("нет текста — так и сказано", s == 200 and d["kind"] == "none", d)
+
+print("== клипы")
+neon = [x for x in state()["tracks"] if x.get("sc_id") == "1001"][0]
+s, d, _ = call("GET", "/api/clip/%d/info" % neon["id"])
+check("клипа ещё нет", d["state"] == "missing" and d["ytdlp"], d)
+s, d, _ = call("POST", "/api/clip/%d/find" % neon["id"], {"quality": "360"})
+jj = [x for x in wait_jobs() if x["kind"] == "clip"]
+check("задача поиска клипа", s == 200 and jj and jj[-1]["state"] == "done", (s, d, jj))
+s, d, _ = call("GET", "/api/clip/%d/info" % neon["id"])
+check("клип найден и скачан", d["state"] == "ready" and d["ext"] == "webm" and d["index"] == 1, d)
+s, v, hd = call("GET", "/api/clip/%d" % neon["id"], headers={"Range": "bytes=0-99"})
+check("клип отдаётся с перемоткой", s == 206 and len(v) == 100 and hd.get("Content-Type") == "video/webm", (s, len(v)))
+call("POST", "/api/clip/%d/find" % neon["id"], {"next": True})
+wait_jobs()
+s, d, _ = call("GET", "/api/clip/%d/info" % neon["id"])
+check("«другой клип» берёт следующий результат", d["state"] == "ready" and d["index"] == 2 and "Clip 2" in d["title"], d)
+call("DELETE", "/api/clip/%d" % neon["id"])
+s, d, _ = call("GET", "/api/clip/%d/info" % neon["id"])
+check("убрать клип: больше не ищется сам", d["state"] == "none", d)
+call("DELETE", "/api/clip/%d?forget=1" % neon["id"])
+check("забыть: можно искать снова", call("GET", "/api/clip/%d/info" % neon["id"])[1]["state"] == "missing")
+
+print("== галерея обоев")
+gif = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x00\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;"
+png = open(fix["cover"], "rb").read()
+s, d1, _ = call("PUT", "/api/wallpapers", raw=png)
+s2, d2, _ = call("PUT", "/api/wallpapers", raw=gif)
+s3, d3, _ = call("PUT", "/api/wallpapers", raw=png)
+check("обои сохраняются в галерею, вид определяется по файлу", s == s2 == s3 == 200 and d1["kind"] == "photo" and d2["kind"] == "gif" and d1["id"] != d3["id"], (d1, d2, d3))
+items = call("GET", "/api/wallpapers")[1]["items"]
+check("в галерее все загруженные, новые первыми", [x["id"] for x in items] == [d3["id"], d2["id"], d1["id"]], items)
+s, body, hd = call("GET", "/api/wallpapers/" + d2["id"])
+check("обои отдаются и кэшируются", body == gif and "immutable" in hd.get("Cache-Control", ""))
+s, e, _ = call("PUT", "/api/wallpapers", raw=b"not an image at all")
+check("не картинка — понятная ошибка", s == 400 and "картинка" in e["error"], e)
+check("чужой путь не проходит", call("GET", "/api/wallpapers/..%2Fsettings")[0] == 404 and call("GET", "/api/wallpapers/photo-zz")[0] == 404)
+check("миниатюры ещё нет", call("GET", "/api/wallpapers/%s/thumb" % d2["id"])[0] == 404)
+s, _, _ = call("PUT", "/api/wallpapers/%s/thumb" % d2["id"], raw=png)
+check("миниатюра сохраняется и отдаётся", s == 200 and call("GET", "/api/wallpapers/%s/thumb" % d2["id"])[1] == png and [x["thumb"] for x in call("GET", "/api/wallpapers")[1]["items"] if x["id"] == d2["id"]] == [True])
+check("миниатюра только JPEG", call("PUT", "/api/wallpapers/%s/thumb" % d2["id"], raw=gif)[0] == 400)
+call("DELETE", "/api/wallpapers/" + d1["id"])
+check("удаление из галереи", [x["id"] for x in call("GET", "/api/wallpapers")[1]["items"]] == [d3["id"], d2["id"]])
+for name in ("background-gif.gif", "background.png"):
+    with open(os.path.join(config.DATA, name), "wb") as f:
+        f.write(gif if name.endswith("gif") else png)
+app.migrate_backgrounds()
+ids = {x["id"] for x in call("GET", "/api/wallpapers")[1]["items"]}
+check("фон прежних версий переезжает в галерею", {"gif-legacy", "photo-legacy"} <= ids, ids)
 
 print("== настройки и система")
 call("POST", "/api/settings", {"theme": "mint", "accent": "#3ef0c0"})

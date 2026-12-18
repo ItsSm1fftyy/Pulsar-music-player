@@ -277,3 +277,59 @@ def build_id3(title, artist, album, cover=None):
     n = len(frames)
     size = bytes([(n >> 21) & 0x7F, (n >> 14) & 0x7F, (n >> 7) & 0x7F, n & 0x7F])
     return b"ID3\x03\x00\x00" + size + frames
+
+
+# ---------------------------------------------------------------- настоящий формат файла
+def _id3_len(head):
+    """Длина ID3v2-тега в начале файла (0, если тега нет)."""
+    if len(head) >= 10 and head[:3] == b"ID3":
+        return 10 + _syncsafe(head[6:10]) + (10 if head[5] & 0x10 else 0)
+    return 0
+
+
+def sniff_ext(head):
+    """Расширение по содержимому, а не по имени: mp3, m4a, opus, ogg, webm, flac, wav, aac. None — не узнали."""
+    if head[:4] == b"OggS":
+        return "opus" if b"OpusHead" in head[:200] else "ogg"
+    if head[4:8] == b"ftyp":
+        return "m4a"
+    if head[:4] == b"\x1a\x45\xdf\xa3":
+        return "webm"
+    if head[:4] == b"fLaC":
+        return "flac"
+    if head[:4] == b"RIFF" and head[8:12] == b"WAVE":
+        return "wav"
+    if len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xF6) == 0xF0:
+        return "aac"  # ADTS: у mp3 в этих битах слой ≠ 0
+    if head[:3] == b"ID3" or (len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0):
+        return "mp3"
+    return None
+
+
+def foreign_behind_id3(path):
+    """Файл начинается с ID3, а за ним не mp3 (например, AAC в обёртке MP4). Так получалось, когда трек
+    из SoundCloud приходил не в mp3, а плеер дописывал к нему mp3-тег. Возвращает (длина тега, настоящее
+    расширение) или None. Браузер такой файл не открывает."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(10)
+            n = _id3_len(head)
+            if not n:
+                return None
+            f.seek(n)
+            body = f.read(256)
+    except OSError:
+        return None
+    ext = sniff_ext(body)
+    return (n, ext) if ext and ext not in ("mp3",) else None
+
+
+def strip_prefix(src, dest, skip):
+    """Копирует файл без первых skip байт."""
+    with open(src, "rb") as a, open(dest, "wb") as b:
+        a.seek(skip)
+        while True:
+            chunk = a.read(1 << 20)
+            if not chunk:
+                break
+            b.write(chunk)

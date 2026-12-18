@@ -112,4 +112,12 @@ DICT = {
     "yt-dlp не создал файл": ("yt-dlp не створив файл", "yt-dlp didn’t create a file", "yt-dlp hat keine Datei erstellt", "yt-dlp no creó el archivo"),
     "%s. Установите запасной загрузчик: pip install -U yt-dlp": ("%s. Встановіть запасний завантажувач: pip install -U yt-dlp", "%s. Install the fallback downloader: pip install -U yt-dlp", "%s. Installiere den Ersatz-Downloader: pip install -U yt-dlp", "%s. Instala el descargador alternativo: pip install -U yt-dlp"),
     "Для клипов нужен yt-dlp. %s": ("Для кліпів потрібен yt-dlp. %s", "Videos need yt-dlp. %s", "Für Videos wird yt-dlp benötigt. %s", "Los vídeos necesitan yt-dlp. %s"),
+    "Неверные данные": ("Неправильні дані", "Invalid data", "Ungültige Daten", "Datos no válidos"),
+    "Трек не из SoundCloud — скачать заново нельзя": ("Трек не із SoundCloud — завантажити знову не можна", "The track is not from SoundCloud, so it cannot be downloaded again", "Der Titel stammt nicht von SoundCloud und kann nicht erneut geladen werden", "La canción no es de SoundCloud; no se puede volver a descargar"),
+    "Заново: %s": ("Знову: %s", "Again: %s", "Erneut: %s", "De nuevo: %s"),
+    "Готово: файл скачан заново": ("Готово: файл завантажено знову", "Done: file downloaded again", "Fertig: Datei erneut geladen", "Listo: archivo descargado de nuevo"),
+    "Удалённый плейлист": ("Видалений плейлист", "Deleted playlist", "Gelöschte Playlist", "Playlist eliminada"),
+    "Альбом": ("Альбом", "Album", "Album", "Álbum"),
+    "Сингл": ("Сингл", "Single", "Single", "Sencillo"),
+    "Сборник": ("Збірка", "Compilation", "Compilation", "Recopilatorio"),
 }

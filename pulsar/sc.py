@@ -321,6 +321,11 @@ def _plan(tcs):
     return prog + hls
 
 
+def _plan_opus(tcs):
+    """Opus по HLS: куски Ogg склеиваются байтами, и Chromium играет результат. Нужен для треков без mp3-потока."""
+    return [t for t in tcs if t.get("protocol") == "hls" and "ogg" in t.get("mime", "") and "opus" in t.get("mime", "").lower()]
+
+
 def download(info, dest, header=b"", progress=None, cancelled=None):
     """Скачивает mp3 в dest. Сначала прямой поток, затем HLS-сегменты (mp3 склеиваются байтами)."""
     plan = _plan(info.get("transcodings") or [])
@@ -401,6 +406,85 @@ def search_users(q, limit=12):
 
 def user(uid):
     return norm_user(api("/users/%s" % uid))
+
+
+def _big(url, size="t500x500"):
+    return (url or "").replace("-large.", "-%s." % size).replace("-t200x200.", "-%s." % size)
+
+
+def user_full(uid):
+    """Профиль целиком: шапка-баннер, описание, счётчики. Для страницы исполнителя."""
+    u = api("/users/%s" % uid)
+    v = norm_user(u)
+    visuals = ((u.get("visuals") or {}).get("visuals") or [])
+    badges = u.get("badges") or {}
+    v.update({
+        "username": u.get("username") or "", "full_name": (u.get("full_name") or "").strip(),
+        "avatar_big": _big(u.get("avatar_url")), "banner": visuals[0].get("visual_url") if visuals else "",
+        "bio": (u.get("description") or "").strip()[:4000], "country": u.get("country_code") or "",
+        "followings": u.get("followings_count") or 0, "playlists": u.get("playlist_count") or 0,
+        "likes": u.get("likes_count") or u.get("public_favorites_count") or 0, "reposts": u.get("reposts_count") or 0,
+        "verified": bool(u.get("verified") or badges.get("verified")), "pro": bool(badges.get("pro") or badges.get("pro_unlimited")),
+        "since": (u.get("created_at") or "")[:4],
+    })
+    return v
+
+
+SET_TYPE = {"album": "Альбом", "ep": "EP", "single": "Сингл", "compilation": "Сборник"}
+
+
+def norm_set(p):
+    """Альбом или плейлист SoundCloud: для полок и страницы плейлиста."""
+    user = p.get("user") or {}
+    st = (p.get("set_type") or ("album" if p.get("is_album") else "")).lower()
+    date = p.get("release_date") or p.get("published_at") or p.get("display_date") or p.get("created_at") or ""
+    tracks = p.get("tracks") or []
+    cover = p.get("artwork_url") or next((t.get("artwork_url") for t in tracks if isinstance(t, dict) and t.get("artwork_url")), "") or user.get("avatar_url") or ""
+    return {"id": str(p.get("id")), "title": (p.get("title") or i18n.tr("Без названия")).strip(), "cover": _small(cover), "cover_big": _big(cover),
+            "count": p.get("track_count") or len(tracks), "duration": (p.get("duration") or 0) / 1000.0, "year": date[:4],
+            "likes": p.get("likes_count") or 0, "url": p.get("permalink_url") or "", "type": i18n.tr(SET_TYPE.get(st, "Плейлист")),
+            "album": st in SET_TYPE, "artist": user.get("username") or "", "artist_id": str(user.get("id") or ""),
+            "desc": (p.get("description") or "").strip()[:2000]}
+
+
+def _coll(path, limit=40, **kw):
+    d = api(path, limit=limit, linked_partitioning=1, **kw)
+    return [x for x in (d.get("collection") or []) if isinstance(x, dict)]
+
+
+def user_sets(uid, kind):
+    """Альбомы (albums) или плейлисты без альбомов (playlists)."""
+    ep = "albums" if kind == "albums" else "playlists_without_albums"
+    return [norm_set(p) for p in _coll("/users/%s/%s" % (uid, ep))]
+
+
+def user_mixed(uid, kind):
+    """Репосты или лайки: вперемешку треки и плейлисты. Возвращает (треки, плейлисты)."""
+    path = "/stream/users/%s/reposts" % uid if kind == "reposts" else "/users/%s/likes" % uid
+    tracks, sets = [], []
+    for it in _coll(path, limit=60):
+        t, pl = it.get("track"), it.get("playlist")
+        if _is_track(t):
+            tracks.append(norm_track(t))
+        elif isinstance(pl, dict) and pl.get("id") is not None:
+            sets.append(norm_set(pl))
+    return tracks, sets
+
+
+def related_users(uid):
+    try:
+        rows = _coll("/users/%s/relatedartists" % uid, limit=20)
+    except SCError:
+        return []
+    return [norm_user(u) for u in rows if u.get("id") is not None]
+
+
+def playlist(pid):
+    """Плейлист или альбом SoundCloud целиком, с треками."""
+    p = api("/playlists/%s" % pid, representation="full")
+    info = norm_set(p)
+    tracks = [norm_track(t) for t in hydrate(p.get("tracks") or []) if _is_track(t)]
+    return info, tracks
 
 
 def user_tracks(uid, kind="toptracks", limit=50):

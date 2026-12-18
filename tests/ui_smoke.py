@@ -22,7 +22,7 @@ import mock_services as ms  # noqa: E402
 fix = ms.make_fixtures(os.path.join(tmp, "fix"))
 base, _ = ms.start()
 os.environ.update(PULSAR_DATA=os.path.join(tmp, "data"), PULSAR_SC_SITE=base, PULSAR_SC_API=base, PULSAR_LRC=base, PULSAR_NETEASE=base, PULSAR_OVH=base,
-                  PULSAR_YTDLP="%s %s" % (sys.executable, os.path.join(ROOT, "tests", "fake_ytdlp.py")), FAKE_TONE=fix["tone"])
+                  PULSAR_YTDLP="%s %s" % (sys.executable, os.path.join(ROOT, "tests", "fake_ytdlp.py")), FAKE_TONE=fix["tone"], FAKE_CLIP=fix["clip"])
 from pulsar import app  # noqa: E402
 
 srv = app.create_server(0)
@@ -97,12 +97,15 @@ with sync_playwright() as pw:
     # громкость: нижняя половина ползунка должна быть по-настоящему тихой
     def vol_at(pos):
         page.evaluate("p => { const v = document.getElementById('vol'); v.value = p; v.dispatchEvent(new Event('input')); }", pos)
-        return page.evaluate("import('/static/js/player.js').then(m => m.audio.volume)")
+        page.wait_for_timeout(150)  # громкость в звуковом графе меняется плавно, за ~15 мс
+        # итоговая громкость: при звуковом графе (полоски под бит, эквалайзер) её задаёт граф, а audio.volume = 1
+        return page.evaluate("Promise.all([import('/static/js/player.js'), import('/static/js/audiofx.js')]).then(([m, f]) => { const g = f.FX.state === 'ready' ? f.probe().master : 1; return m.audio.volume * g; })")
     v50, v20 = vol_at(50), vol_at(20)
     ok("громкость 50% ползунка ≈ 12% амплитуды", abs(v50 - 0.125) < 0.01, v50)
     ok("громкость 20% ползунка тише 1% амплитуды", v20 < 0.01, v20)
     page.keyboard.press("ArrowDown")
-    ok("стрелка вниз делает тише", page.evaluate("import('/static/js/player.js').then(m => m.audio.volume)") < v20)
+    page.wait_for_timeout(150)
+    ok("стрелка вниз делает тише", page.evaluate("Promise.all([import('/static/js/player.js'), import('/static/js/audiofx.js')]).then(([m, f]) => { const g = f.FX.state === 'ready' ? f.probe().master : 1; return m.audio.volume * g; })") < v20)
     vol_at(80)
     page.keyboard.press("l")
     page.wait_for_timeout(1200)
@@ -129,7 +132,7 @@ with sync_playwright() as pw:
     ok("выбор браузера запоминается на сервере", call("GET", "/api/state")["settings"].get("browser") == chosen, chosen)
     page.locator('.s-body .seg button[data-v="auto"]').click(); page.wait_for_timeout(200)
     page.locator('.s-tab[data-k="look"]').click(); page.wait_for_timeout(300)
-    page.locator('.sw[data-k="lagoon"]').click(); page.wait_for_timeout(400)
+    page.locator('.sw[data-k="lagoon"]').click(); page.wait_for_timeout(1000)
     ok("тема переключилась", page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()") == "#06161a")
     saved = call("GET", "/api/state")["settings"]
     ok("настройки сохранены на сервере", saved.get("theme") == "lagoon", saved)

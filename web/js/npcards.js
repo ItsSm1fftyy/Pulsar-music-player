@@ -13,14 +13,14 @@ import { $, h, icon, bus, fmtTime, clamp, hashColor, initials, stillFrame, toast
 import { t as T } from './i18n.js';
 
 let root = null, media = null, mediaKey = '', lastUrl = '', E = {}, menuFn = () => {};
-let seekAt = 0, shownP = -1, shownS = -1, dragging = false, eqBars = [];
+let seekAt = 0, shownP = -1, shownS = -1, dragging = false;
 
 export function init(o) {
   menuFn = o.menu || menuFn;
   const left = $('.np-left'); if (!left) return;
   const btn = (cls, label, html, fn) => h('button', { class: 'icon-btn ' + cls, type: 'button', title: label, 'aria-label': label, html, onclick: fn });
   E.title = h('b', { class: 'npc-title' });
-  E.eq = h('span', { class: 'npc-eq', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'), h('i'));
+  E.eq = h('span', { class: 'npc-eq beat', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'), h('i'));
   E.artist = h('span', { class: 'npc-artist' });
   E.fav = btn('npc-fav', T('В избранное'), icon('heart'), () => {
     const t = S.cur; if (!t) return;
@@ -33,7 +33,7 @@ export function init(o) {
   E.prev = btn('npc-prev', T('Предыдущий'), icon('prev'), () => player.prev());
   E.play = h('button', { class: 'npc-play', type: 'button', 'aria-label': T('Играть или пауза'), html: icon('play', 'ic-play') + icon('pause', 'ic-pause'), onclick: () => player.toggle() });
   E.next = btn('npc-next', T('Следующий'), icon('next'), () => player.next());
-  E.chip = h('span', { class: 'npc-chip' }, h('span', { class: 'npc-eq sm', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')), T('Сейчас играет'));
+  E.chip = h('span', { class: 'npc-chip' }, h('span', { class: 'npc-eq sm beat', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')), T('Сейчас играет'));
   media = h('div', { class: 'npc-media' });
   const pcard = h('div', { class: 'npc-player' },
     h('div', { class: 'npc-head' }, h('div', { class: 'npc-names' }, h('div', { class: 'npc-trow' }, E.title, E.eq), E.artist), h('div', { class: 'npc-acts' }, E.fav, E.more)),
@@ -41,8 +41,7 @@ export function init(o) {
     h('div', { class: 'npc-bar' }, E.seek, h('div', { class: 'npc-times' }, E.cur, E.left)));
   root = h('div', { class: 'np-cards', id: 'np-cards' }, h('div', { class: 'npc-mcard' }, media, E.chip), pcard);
   left.prepend(root);
-  eqBars = [...root.querySelectorAll('.npc-eq i')];
-  bus.on('state', () => { if (player.audio.paused) eqBars.forEach((i) => { i.style.transform = ''; }); });
+  // полоски .npc-eq двигает beat.js по настоящему звуку
   E.seek.addEventListener('input', () => { dragging = true; const d = player.durationNow(); E.cur.textContent = fmtTime(E.seek.value / 1000 * d); E.seek.style.setProperty('--p', E.seek.value / 10 + '%'); });
   E.seek.addEventListener('change', () => { player.seek(E.seek.value / 1000 * player.durationNow()); dragging = false; });
   bus.on('track', () => { paintTrack(); paintMedia(); });
@@ -109,7 +108,6 @@ function paintTime() {
   // Полоса, время и эквалайзер у названия меняются вместе, три раза в секунду: один кадр перерисовки вместо трёх разных.
   if (now - seekAt < 330) return;
   seekAt = now;
-  if (!player.audio.paused) for (const i of eqBars) i.style.transform = `scaleY(${(0.25 + Math.random() * 0.75).toFixed(2)})`;
   const s = Math.floor(t);
   if (s !== shownS) { shownS = s; E.cur.textContent = fmtTime(t); E.left.textContent = '−' + fmtTime(Math.max(0, d - t)); }
   if (!dragging) {

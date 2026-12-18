@@ -12,7 +12,7 @@ import urllib.error
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
-from . import config, i18n, sc, ytdlp
+from . import config, i18n, sc, tags, ytdlp
 
 KEEP_FILES = 40
 KEEP_BYTES = 300 * 1024 * 1024
@@ -34,6 +34,20 @@ class Previews:
     def path(sc_id):
         return os.path.join(config.PREVIEW, "%s.mp3" % sc_id)
 
+    def kind(self, sc_id):
+        """Настоящий формат скачанного файла. Запасной способ (yt-dlp) часто приносит не mp3, а AAC или Opus:
+        имя файла остаётся .mp3, а формат записан в отметке .done."""
+        p = self.path(sc_id)
+        try:
+            with open(p + ".done") as f:
+                k = f.read().strip()
+            if k:
+                return k
+            with open(p, "rb") as f:
+                return tags.sniff_ext(f.read(256)) or "mp3"
+        except OSError:
+            return "mp3"
+
     def ready(self, sc_id):
         """Файл скачан целиком. Отметка .done, а не переименование: на Windows открытый файл не переименовать."""
         return os.path.isfile(self.path(sc_id) + ".done") and os.path.isfile(self.path(sc_id))
@@ -53,6 +67,7 @@ class Previews:
 
     def _run(self, sc_id, st):
         dest = self.path(sc_id)
+        t0, via = time.time(), "напрямую"
         try:
             info = sc.fresh(sc_id)
             if info.get("policy") == "BLOCK":
@@ -63,6 +78,7 @@ class Previews:
                 if not ytdlp.available() or not info.get("url"):
                     raise
                 work = os.path.join(config.TMP, "pv%s" % sc_id)
+                via = "через yt-dlp (у трека нет mp3-потока, файл качается целиком)"
                 try:
                     res = ytdlp.download(info["url"], work)
                     with open(res["path"], "rb") as src, open(dest, "wb") as out:
@@ -71,7 +87,12 @@ class Previews:
                     raise e
                 finally:
                     shutil.rmtree(work, ignore_errors=True)
-            open(dest + ".done", "w").close()
+            with open(dest, "rb") as f:
+                real = tags.sniff_ext(f.read(256)) or "mp3"
+            with open(dest + ".done", "w") as f:
+                f.write(real)
+            from . import lyrics as _ly
+            _ly._log("ПОТОК sc:%s готов к игре %s за %.1f с" % (sc_id, via, time.time() - t0))
         except Exception as e:  # noqa: BLE001
             st.error = str(e) or "Не удалось загрузить трек"
             try:
@@ -110,18 +131,20 @@ def stream(h, sc_id):
     (плеер сразу знает длительность) и с перемоткой: запрошенный кусок отдаётся, как только докачается."""
     from .app import ApiError
     p = PREVIEWS.path(sc_id)
+    def whole():
+        return h.send_file(p, config.MIME.get("." + PREVIEWS.kind(sc_id), "audio/mpeg"), "no-store")
     if PREVIEWS.ready(sc_id):
         os.utime(p)
-        return h.send_file(p, "audio/mpeg", "no-store")
+        return whole()
     st = PREVIEWS.start(sc_id)
     if st is None:
-        return h.send_file(p, "audio/mpeg", "no-store")
+        return whole()
     deadline = time.time() + 45
     while True:
         if st.done.is_set():
             if st.error:
                 raise ApiError(st.error, 502)
-            return h.send_file(p, "audio/mpeg", "no-store")
+            return whole()
         if st.total and os.path.isfile(p) and os.path.getsize(p) > 0:
             break
         if time.time() > deadline:
@@ -148,7 +171,12 @@ def stream(h, sc_id):
             h.end_headers()
             return
     h.send_response(code)
-    h.send_header("Content-Type", "audio/mpeg")
+    try:
+        with open(p, "rb") as f0:
+            ext = tags.sniff_ext(f0.read(256)) or "mp3"
+    except OSError:
+        ext = "mp3"
+    h.send_header("Content-Type", config.MIME.get("." + ext, "audio/mpeg"))
     h.send_header("Accept-Ranges", "bytes")
     h.send_header("Cache-Control", "no-store")
     h.send_header("Content-Length", str(end - start + 1))
@@ -178,6 +206,11 @@ def stream(h, sc_id):
             time.sleep(0.03)
 
 
+def preview_kind(sc_id):
+    """Формат трека в кэше прослушанного или None, если его там нет."""
+    return PREVIEWS.kind(sc_id) if sc_id and PREVIEWS.ready(sc_id) else None
+
+
 def take_preview(sc_id, out):
     """Скачать трек, который уже слушали: копия из кэша. True, если получилось."""
     if not sc_id or not PREVIEWS.ready(sc_id):
@@ -190,7 +223,7 @@ def take_preview(sc_id, out):
 def _fetch(info, dest, st):
     """Скачивает трек для прослушивания. Цельный mp3 сразу сообщает размер (плеер знает длительность и может
     перематывать), HLS-куски качаются параллельно, чтобы трек был готов за секунду-две."""
-    plan = sc._plan(info.get("transcodings") or [])
+    plan = sc._plan(info.get("transcodings") or []) + sc._plan_opus(info.get("transcodings") or [])
     if not plan:
         raise sc.SCError("У трека нет mp3-потока (возможно, он доступен только по подписке)")
     last = None
@@ -303,10 +336,21 @@ def mark(db, sc_id, artist="", verdict=0):
          (str(sc_id), artist or "", int(verdict), int(time.time())))
 
 
+_yt = {"t": 0, "ok": False}
+
+
+def _ytdlp_ok():
+    """Есть ли yt-dlp: проверка раз в минуту, а не на каждый трек."""
+    if time.time() - _yt["t"] > 60:
+        _yt["t"], _yt["ok"] = time.time(), ytdlp.available()
+    return _yt["ok"]
+
+
 def tracks_view(db, rows):
     out = []
     for n in rows:
-        if not sc.streamable(n) and n.get("policy") != "SNIP":
+        # без mp3-потока трек всё равно играет через yt-dlp (AAC/Opus), если он установлен
+        if not sc.streamable(n) and n.get("policy") != "SNIP" and not (n.get("policy") != "BLOCK" and (sc._plan_opus(n.get("transcodings") or []) or (n.get("transcodings") and _ytdlp_ok()))):
             continue
         v = sc.public_view(n)
         d = db.find_dupe(n.get("sc_id") or None, n.get("url") or None)

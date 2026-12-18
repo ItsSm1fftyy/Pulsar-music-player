@@ -20,7 +20,7 @@ import mock_services as ms  # noqa: E402
 fix = ms.make_fixtures(os.path.join(tmp, "fix"))
 base, _ = ms.start()
 os.environ.update(PULSAR_DATA=os.path.join(tmp, "data"), PULSAR_SC_SITE=base, PULSAR_SC_API=base, PULSAR_LRC=base, PULSAR_NETEASE=base, PULSAR_OVH=base,
-                  PULSAR_YTDLP="%s %s" % (sys.executable, os.path.join(ROOT, "tests", "fake_ytdlp.py")), FAKE_TONE=fix["tone"])
+                  PULSAR_YTDLP="%s %s" % (sys.executable, os.path.join(ROOT, "tests", "fake_ytdlp.py")), FAKE_TONE=fix["tone"], FAKE_CLIP=fix["clip"])
 from pulsar import app  # noqa: E402
 
 srv = app.create_server(0)
@@ -252,7 +252,7 @@ with sync_playwright() as pw:
 
     LONG = "Очень длинное название трека, которое занимает три строки (extended speedup remix by someone)"
     SHORT = ev("document.getElementById('np-title').textContent")
-    set_seg("motion", "Вид", "ring")
+    set_seg("viz", "Вид", "ring")
     for shape, label in (("rounded", "Скругл."), ("square", "Квадрат"), ("vinyl", "Винил")):
         set_seg("look", "Форма обложки", shape)
         play_a()
@@ -275,7 +275,7 @@ with sync_playwright() as pw:
         page.set_viewport_size({"width": 1360, "height": 860}); page.wait_for_timeout(400)
 
     set_seg("look", "Форма обложки", "rounded")
-    set_seg("motion", "Вид", "bars")
+    set_seg("viz", "Вид", "bars")
     play_a()
     ok("столбцы: название поверх столбцов", ev(TOP_AT_TITLE))
     z = ev("['#bars', '#ring', '.np-left', '.np-cover-wrap', '.np-right'].map((s) => getComputedStyle(document.querySelector(s)).zIndex)")
@@ -293,13 +293,13 @@ with sync_playwright() as pw:
     play_a()
     ok("после запуска уровень снова растёт", ev("%s.then(m => m.vizLevel())" % VIZ) > 0.8)
     ev("%s.then(m => m.audio.pause())" % PL); page.wait_for_timeout(1300)
-    set_seg("motion", "Вид", "scope")
+    set_seg("viz", "Вид", "scope")
     ok("вид «Осциллограф» включён, панель показана", ev("document.body.dataset.viz") == "scope" and ev("getComputedStyle(document.getElementById('scope-wrap')).display") == "block")
     r = ev(RECTS)
     ok("осциллограф: панель под названием и над плеером", r["scope"]["t"] >= r["meta"]["b"] - 1 and r["scope"]["b"] <= r["bar"]["t"], r)
     ok("осциллограф: название не закрыто", ev(TOP_AT_TITLE), r)
     for style in ("beam", "phosphor", "circle", "xy"):
-        set_seg("motion", "Вид осциллографа", {"beam": "beam", "phosphor": "phosphor", "circle": "circle", "xy": "xy"}[style])
+        set_seg("viz", "Вид осциллографа", {"beam": "beam", "phosphor": "phosphor", "circle": "circle", "xy": "xy"}[style])
         play_a(); page.wait_for_timeout(300)
         st = ev("(%s)('scope')" % STATS); p = probe()
         ok("осциллограф «%s»: узлы созданы, ссылка на сетку применена" % style, p.get("scope") is True and ev("document.body.dataset.scope") == style, p)
@@ -319,7 +319,7 @@ with sync_playwright() as pw:
     # послесвечение: после паузы кадры больше не рисуются, но картинка остаётся (холст не стирается сам)
     ok("«XY»: картинка остаётся на экране после паузы", ev("(%s)('scope')" % STATS)["n"] > 100)
 
-    set_seg("motion", "Вид осциллографа", "beam")
+    set_seg("viz", "Вид осциллографа", "beam")
     page.locator("#scope-wrap").click(); page.wait_for_timeout(300)
     ok("нажатие на экран меняет вид: луч → фосфор", ev("document.body.dataset.scope") == "phosphor" and "Фосфор" in ev("document.getElementById('scope-tag').textContent") and ev("document.getElementById('scope-tag').classList.contains('show')"))
     for want in ("circle", "xy", "beam"):
@@ -327,7 +327,7 @@ with sync_playwright() as pw:
         ok("нажатие: следующий вид «%s»" % want, ev("document.body.dataset.scope") == want)
     page.wait_for_timeout(700)
     ok("выбранный вид осциллографа сохранён на сервере", call("GET", "/api/state")["settings"].get("scopeStyle") == "beam" and call("GET", "/api/state")["settings"].get("viz") == "scope")
-    set_seg("motion", "Вид", "bars"); page.wait_for_timeout(600)
+    set_seg("viz", "Вид", "bars"); page.wait_for_timeout(600)
     ok("вид «Столбцы»: панель скрыта, узлы осциллографа убраны", ev("getComputedStyle(document.getElementById('scope-wrap')).display") == "none" and probe().get("scope") is False, probe())
     r = ev(RECTS)
     ok("после возврата обложка снова большая", r["wrap"]["r"] - r["wrap"]["l"] > 300, r)
@@ -463,7 +463,35 @@ with sync_playwright() as pw:
     page.locator("#eq-pop .chip-btn", has_text="Супер бас").click(); page.wait_for_timeout(800)
     p = probe()
     ok("«Супер бас»: бас-буст +18 дБ, саб +7,2, ограничитель включён", p["bass"] == 18 and abs(p["sub"] - 7.2) < 0.05 and p["limRatio"] == 20, p)
-    ok("«Супер бас»: общий уровень опущен (≈ −16 дБ), чтобы не было хрипа", p["pre"] < 0.3, p)
+    ok("«Супер бас»: низ идёт отдельно, остальное опущено лишь немного (≈ −4 дБ)", 0.5 < p["pre"] < 0.75 and p["split"] and p["low"] == 1, p)
+    # живая проверка на настоящей цепочке: в неё подаются тоны, замер после ограничителя
+    TONES = """async (freqs) => {
+      const m = await import('/static/js/audiofx.js'), P = await import('/static/js/player.js'), ctx = m.FX.ctx;
+      P.audio.pause();
+      const an = ctx.createAnalyser(); an.fftSize = 16384; an.smoothingTimeConstant = 0; m.FX.out.connect(an);
+      const osc = freqs.map(([f, a]) => { const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = f; g.gain.value = a; o.connect(g); g.connect(m.FX.input); o.start(); return o; });
+      await new Promise(r => setTimeout(r, 700));
+      const d = new Float32Array(an.frequencyBinCount), hz = ctx.sampleRate / an.fftSize; an.getFloatFrequencyData(d);
+      osc.forEach(o => o.stop()); an.disconnect();
+      return freqs.map(([f]) => { const i = Math.round(f / hz); return Math.max(d[i - 1], d[i], d[i + 1]); });
+    }"""
+    def tones(bass, freqs):
+        ev("import('/static/js/settings.js').then(m => m.apply({ eqBass: %s }))" % bass); page.wait_for_timeout(400)
+        return page.evaluate(TONES, freqs)
+    was = ev("import('/static/js/player.js').then(m => [m.audio.paused, m.audio.currentTime])")
+    snap = {k: call("GET", "/api/state")["settings"].get(k) for k in ("eqPreset", "eqGains", "eqBass")}
+    ev("import('/static/js/settings.js').then(m => m.apply({ eqPreset: 'flat', eqGains: [0,0,0,0,0,0,0,0,0,0] }))")
+    MIX = [[55, 0.25], [440, 0.25]]
+    t0, t18 = tones(0, MIX), tones(18, MIX)
+    ok("бас +18: тон 55 Гц громче минимум на 8 дБ", t18[0] - t0[0] >= 8, (t0, t18))
+    ok("бас +18: тон 440 Гц (голос, гитары) тише не больше чем на 3,5 дБ", t0[1] - t18[1] <= 3.5, (t0, t18))
+    # раздел на низ и остальное ровный: при едва включённом басе звук около 150 Гц не меняется
+    FL = [[100, 0.05], [150, 0.05], [200, 0.05], [300, 0.05]]
+    f0, f1 = tones(0, FL), tones(0.2, FL)
+    ok("раздел низа ровный: на 100–300 Гц разница меньше 1 дБ", all(abs(a - b) < 1 for a, b in zip(f0, f1)), (f0, f1))
+    page.evaluate("([p, t]) => import('/static/js/player.js').then(m => { m.audio.currentTime = t; if (!p) m.audio.play(); })", was)
+    page.evaluate("(v) => import('/static/js/settings.js').then(m => m.apply(v))", snap); page.wait_for_timeout(300)
+    ev("import('/static/js/settings.js').then(m => m.apply({ eqBass: 18 }))")
     bass = page.locator("#eq-pop .bass-row input[type=range]")
     bass.evaluate("(el) => { el.value = 30; el.dispatchEvent(new Event('input')); }"); page.wait_for_timeout(600)
     ok("бас-буст можно поднять до +30 дБ", probe()["bass"] == 30 and "+30 дБ" in page.inner_text("#eq-pop .bass-row"), probe())
@@ -471,7 +499,7 @@ with sync_playwright() as pw:
     ok("бас-буст сохраняется в настройках", call("GET", "/api/state")["settings"].get("eqBass") == 30)
     page.locator("#eq-pop .bass-row .switch").click(); page.wait_for_timeout(600)
     p = probe()
-    ok("выключатель бас-буста: подъём снят, ограничитель не трогает звук", p["bass"] == 0 and p["limRatio"] == 1, p)
+    ok("выключатель бас-буста: подъём снят, звук идёт напрямую", p["bass"] == 0 and not p["split"], p)
     page.locator("#eq-pop .btn", has_text="Сбросить").click(); page.wait_for_timeout(500)
     ok("у каждого пресета 10 значений в пределах ±12 дБ", ev("%s.then(m => m.PRESETS.every(p => p[2].length === 10 && p[2].every(v => Math.abs(v) <= 12)) && m.PRESETS.length >= 15)" % FXM))
     page.keyboard.press("Escape"); page.wait_for_timeout(300)
@@ -636,14 +664,14 @@ with sync_playwright() as pw:
     import base64
     gif = base64.b64decode("R0lGODlhAgACAIEAAP8AAAD/AAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQIFAAAACwAAAAAAgACAAAIBQABBAgIACH5BAgUAAAALAAAAAACAAIAgQAAAP8AAAAAAAAAAAAIBQAFBAgIADs=")
     page.keyboard.press("Control+,"); page.wait_for_timeout(500)
-    page.locator('.s-tab[data-k="look"]').click(); page.wait_for_timeout(200)
-    page.locator(".s-row", has_text="Своя картинка или GIF").locator("input[type=file]").set_input_files(files=[{"name": "bg.gif", "mimeType": "image/gif", "buffer": gif}])
-    page.wait_for_timeout(1200)
+    page.locator('.s-tab[data-k="bg"]').click(); page.wait_for_timeout(300)
+    page.locator(".s-body input[type=file]").set_input_files(files=[{"name": "bg.gif", "mimeType": "image/gif", "buffer": gif}])
+    page.wait_for_timeout(1400)
     page.keyboard.press("Escape"); page.wait_for_timeout(300)
     st = call("GET", "/api/state")["settings"]
-    ok("GIF загружен и выбран фоном", st.get("bgStyle") == "image" and st.get("bgVer"), st.get("bgStyle"))
+    ok("GIF загружен и выбран фоном", st.get("bgStyle") == "image" and st.get("bgGif", "").startswith("gif-") and st.get("bgKind") == "gif", (st.get("bgStyle"), st.get("bgKind")))
     bgi = ev("getComputedStyle(document.querySelector('#ambient .bg-img')).backgroundImage")
-    ok("на фоне анимированный GIF", "/api/background" in bgi, bgi)
+    ok("на фоне анимированный GIF", "/api/wallpapers/gif-" in bgi, bgi)
     page.keyboard.press("Control+,"); page.wait_for_timeout(400)
     page.locator('.s-tab[data-k="sys"]').click(); page.wait_for_timeout(200)
     page.locator(".s-row", has_text="Режим экономии памяти").locator(".switch").click(); page.wait_for_timeout(1200)
@@ -654,7 +682,7 @@ with sync_playwright() as pw:
     page.locator('.s-tab[data-k="sys"]').click(); page.wait_for_timeout(200)
     page.locator(".s-row", has_text="Режим экономии памяти").locator(".switch").click(); page.wait_for_timeout(800)
     page.keyboard.press("Escape"); page.wait_for_timeout(300)
-    ok("экономия выключена — снова GIF", "/api/background" in ev("getComputedStyle(document.querySelector('#ambient .bg-img')).backgroundImage"))
+    ok("экономия выключена — снова GIF", "/api/wallpapers/" in ev("getComputedStyle(document.querySelector('#ambient .bg-img')).backgroundImage"))
 
     print("Устойчивость: браузер не даёт запустить Web Audio")
     for label, script in (
@@ -676,7 +704,7 @@ with sync_playwright() as pw:
         ok("(%s) источник из элемента не создавался, звук не пропал" % label, pg.evaluate("window.__srcCreated") is None)
         pg.evaluate("import('/static/js/player.js').then(m => m.setVolume(0.5))")
         ok("(%s) громкость работает напрямую через элемент" % label, abs(pg.evaluate("import('/static/js/player.js').then(m => m.audio.volume)") - 0.125) < 0.001)
-        pg.locator("#b-eq").click(); pg.wait_for_timeout(400)
+        pg.locator("#b-eq").click(); pg.wait_for_timeout(1200)
         ok("(%s) эквалайзер сообщает о проблеме, а не молчит" % label, pg.locator("#eq-pop .pop-note:not(.soft):not([hidden])").count() == 1)
         if label.startswith("контекста нет"):
             pg.screenshot(path=os.path.join(SHOTS, "fx-07-graph-unavailable.png"))

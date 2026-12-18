@@ -41,6 +41,19 @@ CREATE TABLE IF NOT EXISTS heard(            -- «Моя волна»: что у
   verdict INTEGER NOT NULL DEFAULT 0,
   ts INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS history(          -- история прослушиваний для раздела «Статистика»
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts INTEGER NOT NULL,                       -- когда начали слушать (unix, секунды)
+  tid INTEGER,                               -- трек библиотеки; NULL — слушали без скачивания
+  sc_id TEXT,
+  title TEXT NOT NULL DEFAULT '',
+  artist TEXT NOT NULL DEFAULT '',
+  cover TEXT NOT NULL DEFAULT '',            -- обложка трека без скачивания (ссылка SoundCloud)
+  secs REAL NOT NULL DEFAULT 0,              -- сколько реально звучало
+  dur REAL NOT NULL DEFAULT 0,               -- длительность трека
+  ctx TEXT NOT NULL DEFAULT ''               -- откуда включили: lib, favs, wave, pl:<id>, artist, search, home
+);
+CREATE INDEX IF NOT EXISTS ix_history_ts ON history(ts);
 CREATE TABLE IF NOT EXISTS playlist_tracks(
   playlist_id INTEGER NOT NULL,
   track_id INTEGER NOT NULL,
@@ -164,6 +177,12 @@ class DB:
             return
         self.x("UPDATE tracks SET %s WHERE id=?" % ",".join(k + "=?" for k in cols),
                [f[k] for k in cols] + [tid])
+
+    def add_history(self, **f):
+        cols = [k for k in ("ts", "tid", "sc_id", "title", "artist", "cover", "secs", "dur", "ctx") if k in f]
+        with self.lock:
+            self.c.execute("INSERT INTO history(%s) VALUES(%s)" % (",".join(cols), ",".join("?" * len(cols))), [f[k] for k in cols])
+            self.c.commit()
 
     def track(self, tid):
         return self.one("SELECT * FROM tracks WHERE id=?", (tid,))

@@ -99,6 +99,9 @@ export function dateLabel(d, kind) {
   return '';
 }
 
+// короткое название месяца (0 — январь) для графиков
+export const monthLabel = (m) => (LANG === 'ru' ? (m === 4 ? 'май' : RU_MON_SHORT[m]) : intl({ month: 'short' }).format(new Date(2024, m, 1)).replace(/\.$/, ''));
+
 // Переводит неизменную разметку index.html: текст и подписи (title, aria-label, placeholder).
 export function translateStatic(root = document.body) {
   document.documentElement.lang = LANG;

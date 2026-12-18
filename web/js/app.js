@@ -21,6 +21,8 @@ import * as wallpaper from './wallpaper.js';
 import * as island from './island.js';
 import * as clip from './clip.js';
 import * as npcards from './npcards.js';
+import * as beat from './beat.js';
+import * as statsPage from './stats.js';
 import { modal, confirmBox, promptBox, closeMenu } from './ui.js';
 import { $, $$, h, icon, fmtTime, plural, bus, toast, debounce, initials, hashColor, stillFrame } from './util.js';
 import { t as T, DS, LANG, resolveLang, translateStatic } from './i18n.js';
@@ -41,19 +43,21 @@ function renderRoute() {
   $('#side').classList.remove('open');
   const isSC = name === 'sc';
   views.V.query = $('#search').value;
-  const own = isSC || name === 'playlists' || name === 'wave' || name.startsWith('artist/') || name.startsWith('pl/') || name === 'favs';
+  const own = isSC || name === 'playlists' || name === 'wave' || name === 'stats' || name.startsWith('artist/') || name.startsWith('scset/') || name.startsWith('pl/') || name === 'favs';
   $('#search-box').hidden = own;
   if (isSC) views.showSC(qs);
   else if (name === 'playlists') views.showPlaylists();
   else if (name === 'wave') browse.showWave();
+  else if (name === 'stats') statsPage.show();
   else if (name.startsWith('artist/')) browse.showArtist(name.slice(7));
+  else if (name.startsWith('scset/')) browse.showSet(name.slice(6));
   else views.showList(name);
   markNav();
 }
 window.addEventListener('hashchange', renderRoute);
 
 function markNav(instant) {
-  $$('.nav-item').forEach((el) => el.classList.toggle('on', el.dataset.route === routeNow || (el.dataset.route === 'playlists' && routeNow.startsWith('pl/')) || (el.dataset.route === 'sc' && routeNow.startsWith('artist/'))));
+  $$('.nav-item').forEach((el) => el.classList.toggle('on', el.dataset.route === routeNow || (el.dataset.route === 'playlists' && routeNow.startsWith('pl/')) || (el.dataset.route === 'sc' && (routeNow.startsWith('artist/') || routeNow.startsWith('scset/')))));
   const nav = $('#nav');
   glide(nav, rectOf(nav.querySelector('.nav-item.on')), instant);
 }
@@ -75,7 +79,8 @@ function renderNav() {
     navItem('wave', 'radio', T('Моя волна')),
     navItem('sc', 'search', T('Поиск')),
     navItem('playlists', 'list', T('Плейлисты'), S.playlists.length || null),
-    navItem('favs', 'heart', T('Мне нравится')));
+    navItem('favs', 'heart', T('Мне нравится')),
+    navItem('stats', 'stats', T('Статистика')));
   markNav();
 }
 
@@ -190,7 +195,7 @@ bus.on('remote-state', () => { if (S.cur && S.cur.remote) paintRemote(S.cur); })
 
 const rerender = debounce(() => {
   browse.syncRows();
-  if (routeNow === 'sc' || routeNow === 'wave' || routeNow.startsWith('artist/')) return;
+  if (routeNow === 'sc' || routeNow === 'wave' || routeNow === 'stats' || routeNow.startsWith('artist/') || routeNow.startsWith('scset/')) return;
   const v = $('#view'), st = v.scrollTop;
   if (routeNow === 'playlists') views.showPlaylists(); else views.showList(routeNow);
   v.scrollTop = st;
@@ -439,6 +444,7 @@ function onCfg(p) {
   if ('barStyle' in p || 'navLabels' in p || 'sideStyle' in p) requestAnimationFrame(() => viz.sizeCanvases());
   if (Object.keys(p).some((k) => k.startsWith('np')) || 'lowRam' in p) { npcards.sync(); requestAnimationFrame(() => { viz.fitNP(); viz.sizeCanvases(); }); }
   if (Object.keys(p).some((k) => k.startsWith('lyricsKey'))) lyrics.redraw();
+  if ('beatBars' in p) beat.sync();
   if (Object.keys(p).some((k) => k.startsWith('sb'))) island.sync(true);
   if ('viz' in p || 'lowRam' in p || 'scopeStyle' in p) { viz.clear(); requestAnimationFrame(() => viz.sizeCanvases()); }
   if ('scopeStyle' in p) viz.tag((viz.SCOPES.find((x) => x[0] === p.scopeStyle) || [0, ''])[1]);
@@ -613,18 +619,13 @@ async function boot() {
   remote.setPoller(startPolling);
   browse.setRouter(go);
   wireBar(); wireDrop(); wireHotkeys(); initJobs(); buildNPTools();
-  wallpaper.init(); island.init({ openNP, isNPOpen: () => $('#np').classList.contains('open') }); clip.init();
+  wallpaper.init(); island.init({ openNP, isNPOpen: () => $('#np').classList.contains('open') }); clip.init(); beat.init();
   npcards.init({ menu: (t, x, y) => views.trackMenu(t, x, y, routeNow) });
   lyrics.attach();
   fxpanel.init({ setCfg, refreshRows: () => views.refreshCurrentRow() });
   lyrics.setHandlers({ edit: () => openLyricsEditor(player.track()), versions: () => { const t = player.track(); if (t) lyricsver.open(t); } });
   views.setRouter(go); views.setEditors({ lyrics: openLyricsEditor });
   try { await refresh(); } catch (e) { fatal(e.message); return; }
-  // Язык. В прежних версиях его не было, и они были на русском: у них остаётся русский, у новой установки — язык системы.
-  if (S.settings.lang == null) {
-    S.settings = { ...S.settings, lang: Object.keys(S.settings).length ? 'ru' : 'auto' };
-    post('/api/settings', S.settings).catch(() => {});
-  }
   theme.applySettings(S.settings);
   // язык на сервере другой, чем тот, с которым открылась страница (например, очищено хранилище браузера): перезагружаемся один раз
   if (resolveLang(S.settings) !== LANG) {

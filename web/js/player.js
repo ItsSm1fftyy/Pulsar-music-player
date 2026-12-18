@@ -1,5 +1,5 @@
 // Воспроизведение, очередь, Media Session.
-import { audioUrl, coverUrl } from './api.js';
+import { audioUrl, coverUrl, get, post } from './api.js';
 import { S, updateTrack, artistOf } from './store.js';
 import { bus, toast, clamp, debounce } from './util.js';
 import { current, isLow } from './theme.js';
@@ -62,11 +62,28 @@ const uniq = (arr) => [...new Set(arr)];
 // для проверок: каким будет следующий круг перемешивания (без запуска треков)
 export const __nextRound = () => shuffled(P.orig, P.queue.slice(-Math.max(1, Math.floor(P.orig.length / 3))).reverse());
 
+// ---- история прослушиваний: сколько трек реально звучал (часы, а не позиция: перемотка не в счёт)
+let L = null;
+function listenStop() { if (L && L.mark != null) { L.secs += (performance.now() - L.mark) / 1000; L.mark = null; } }
+function listenFlush() {
+  if (!L) return;
+  listenStop();
+  const t = L.t, secs = L.secs; L = null;
+  if (secs < 5) return;
+  const body = { ts: L_ts(t), secs: Math.round(secs * 10) / 10, dur: t.duration || 0, ctx: t._ctx || P.ctx || '',
+    tid: t.remote ? null : t.id, sc_id: t.sc_id || null, title: t.title, artist: artistOf(t), cover: t.remote ? t.coverRemote || '' : '' };
+  // keepalive: запись доходит до сервера, даже если окно закрывают
+  fetch('/api/history', { method: 'POST', keepalive: true, headers: { 'X-Pulsar': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => {});
+}
+const L_ts = (t) => t._listenTs || Math.floor(Date.now() / 1000);
+function listenStart(t) { listenFlush(); t._listenTs = Math.floor(Date.now() / 1000); t._ctx = P.ctx || ''; L = { t, secs: 0, mark: null }; }
+
 function load(id, autoplay = true, startAt = 0) {
   const t = S.byId.get(id);
   if (!t) return next(true);
   S.cur = t;
-  P.counted = false; P.resumeAt = startAt;
+  listenStart(t);
+  P.counted = false; P.resumeAt = startAt; P.want = autoplay;
   audio.src = audioUrl(id);
   fx.setTrack(t);  // скорость, тон и реверберация этого трека (у остальных всё как обычно)
   fx.applyVolume(); bus.emit('volume');  // у трека может быть своя громкость
@@ -96,8 +113,16 @@ export async function playWave() {
   return true;
 }
 
+// откуда включили музыку — для статистики («Плейлисты», «Моя волна», «Мне нравится»…)
+function ctxNow() {
+  const r = location.hash.slice(2).split('?')[0] || 'library';
+  if (r.startsWith('pl/')) return 'pl:' + r.slice(3);
+  if (r.startsWith('artist/')) return 'artist';
+  return { library: 'lib', favs: 'favs', wave: 'wave', sc: 'search', playlists: 'lib', stats: 'stats' }[r] || r.slice(0, 20);
+}
 export function play(id, list, opts = {}) {
   if (list) P.wave = !!opts.wave;
+  if (list) P.ctx = opts.ctx || (P.wave ? 'wave' : ctxNow());
   if (list) { P.orig = uniq(list); P.queue = P.shuffle ? [id, ...shuffled(P.orig.filter((x) => x !== id))] : P.orig.slice(); }
   else if (!P.queue.includes(id)) { P.orig.push(id); P.queue.push(id); }
   P.i = P.queue.indexOf(id);
@@ -223,7 +248,9 @@ export function restore() {
 }
 
 // ---- события аудио
+audio.addEventListener('play', () => { P.want = true; });
 audio.addEventListener('play', () => { document.body.classList.add('playing'); document.body.classList.remove('paused'); startLoop(); bus.emit('state'); });
+audio.addEventListener('pause', () => { if (!audio.error) P.want = false; });
 audio.addEventListener('pause', () => { document.body.classList.remove('playing'); document.body.classList.add('paused'); bus.emit('state'); saveSession(true); });
 audio.addEventListener('ended', () => next(true));
 audio.addEventListener('timeupdate', () => {
@@ -240,12 +267,46 @@ audio.addEventListener('loadedmetadata', () => {
   bus.emit('frame', audio.currentTime, audio.duration);
   updatePosition();
 });
-audio.addEventListener('playing', () => { P.errors = 0; });
-audio.addEventListener('error', () => {
-  const t = track();
+audio.addEventListener('playing', () => { P.errors = 0; if (L && L.t === S.cur && L.mark == null) L.mark = performance.now(); });
+audio.addEventListener('waiting', listenStop);
+audio.addEventListener('pause', listenStop);
+window.addEventListener('pagehide', listenFlush);
+
+// ---- ошибки воспроизведения: сначала пробуем восстановиться сами, сообщение — только если не вышло
+// 1) обрыв потока или сбой посреди трека — тихо открываем тот же трек с того же места;
+// 2) файл библиотеки — спрашиваем сервер: AAC под видом mp3 он чинит на месте, пропавший файл из SoundCloud
+//    предлагаем скачать заново; 3) только потом сообщение с настоящей причиной и переход к следующему.
+const ERR_NAME = { 2: T('обрыв загрузки'), 3: T('ошибка декодирования'), 4: T('формат не открылся') };
+let rec = { id: null, tries: 0 };
+function reopen(id, at) {
+  audio.src = audioUrl(id) + '?r=' + Date.now();
+  P.resumeAt = at;
+  if (P.want) audio.play().catch(() => {});
+}
+function giveUp(msg, action) {
+  toast(msg, 'err', 5200, action);
   P.errors += 1;
-  toast(t ? (t.remote ? T('«{title}» не играет: SoundCloud не отдал поток', { title: t.title }) : T('Не удалось воспроизвести «{title}». Возможно, файл удалён или повреждён.', { title: t.title })) : T('Ошибка воспроизведения'), 'err');
   if (P.errors < Math.min(5, P.queue.length) && P.queue.length > 1) setTimeout(() => next(true), 700);
+}
+audio.addEventListener('error', async () => {
+  const t = track(), e = audio.error, code = e ? e.code : 0;
+  if (!t || code === 1) return;  // загрузку прервали сами (сменили трек)
+  const at = audio.currentTime || P.resumeAt || 0;
+  post('/api/log/playback', { id: t.id, code, msg: e && e.message, what: t.remote ? 'поток' : 'файл' }).catch(() => {});
+  if (rec.id !== t.id) rec = { id: t.id, tries: 0 };
+  rec.tries += 1;
+  if (rec.tries === 1 && (code !== 4 || t.remote)) return reopen(t.id, at);
+  if (t.remote) return giveUp(T('«{title}» не играет: SoundCloud не отдал поток', { title: t.title }));
+  let r = null;
+  try { r = await get(`/api/audio/${t.id}/check`); } catch (err) { /* сервер не ответил */ }
+  if (track() !== t) return;  // пока ждали ответа, включили другой трек
+  if (r && r.fixed && rec.tries <= 3) { toast(T('«{title}»: файл был сохранён в неверном формате — исправлено', { title: t.title }), 'ok'); return reopen(t.id, at); }
+  const again = r && r.sc ? { label: T('Скачать заново'), run: () => post(`/api/tracks/${t.id}/redownload`).then(() => toast(T('Скачиваю заново, трек появится через пару секунд'), 'ok')).catch((x) => toast(x.message, 'err')) } : null;
+  if (!r) return giveUp(T('«{title}» не играет: сервер плеера не отвечает', { title: t.title }));
+  if (!r.exists) return giveUp(T('Файла «{title}» нет на диске: его удалили или переместили', { title: t.title }), again);
+  if (!r.size) return giveUp(T('Файл «{title}» пустой', { title: t.title }), again);
+  const why = ERR_NAME[code] ? ` (${ERR_NAME[code]})` : '';
+  giveUp(T('Браузер не смог прочитать файл «{title}»', { title: t.title }) + why + (r.real && r.real !== r.ext ? T(': внутри {real}, а не {ext}', { real: r.real.toUpperCase(), ext: r.ext.toUpperCase() }) : ''), again);
 });
 audio.addEventListener('seeked', updatePosition);
 audio.addEventListener('ratechange', updatePosition);

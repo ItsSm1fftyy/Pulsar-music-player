@@ -13,7 +13,6 @@ import { t as T, weekdayLabel, dateLabel } from './i18n.js';
 let el = null, inner = null, ctx = { openNP: () => {}, isNPOpen: () => false };
 let mode = 'off', expanded = false, shownKey = '', timer = 0;
 
-
 // ---- сеть и батарея для верхней панели. Сила Wi-Fi браузеру недоступна: показываем, есть ли связь и насколько
 // она быстрая (navigator.connection). Батарея — Battery API (Chrome, Edge); у компьютера без батареи значок прячется.
 const NET = { on: navigator.onLine, bars: 3, info: '' };
@@ -118,7 +117,7 @@ function paint(force) {
   shownKey = key;
   const cov = h('div', { class: 'cover is-cover', style: { '--cv': hashColor(t.sc_id || t.id) } });
   if (t.cover >= 2) { const img = new Image(); img.alt = ''; img.decoding = 'async'; if (t.remote) img.referrerPolicy = 'no-referrer'; img.onload = () => img.classList.add('ready'); img.src = coverUrl(t, true); cov.append(img); }
-  const eq = h('span', { class: 'is-eq', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'), h('i'));
+  const eq = h('span', { class: 'is-eq beat', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'), h('i'));
   const prog = h('i', { class: 'is-prog', 'aria-hidden': 'true' });
   if (c.islandMode === 'line') {
     // строка текста; если текста нет, островок показывает название и исполнителя, а не «Текста нет»

@@ -65,17 +65,35 @@ async function fetchLyrics(t) {
   return d;
 }
 
+// Ждём, пока фоновый поиск на сервере запишет результат (state перестаёт быть пустым). Опрос дешёвый: читается только БД.
+async function waitForServer(t, secs) {
+  const end = Date.now() + secs * 1000;
+  let d = await get('/api/lyrics/' + t.id);
+  while (!d.state && LY.id === t.id && Date.now() < end) {
+    await new Promise((r) => setTimeout(r, 1500));
+    if (LY.id !== t.id) break;
+    d = await get('/api/lyrics/' + t.id);
+  }
+  if (d.state) updateTrack(t.id, { lyrics: d.state }, false);
+  cache.delete(t.id);
+  return d;
+}
+
 export async function loadFor(t) {
-  LY.id = t ? t.id : null; LY.idx = -2; LY.lines = []; LY.kind = 'none'; LY.lrcOff = 0; LY.loading = !!t;
+  LY.id = t ? t.id : null; LY.idx = -2; LY.lines = []; LY.kind = 'none'; LY.lrcOff = 0; LY.loading = !!t && !t.remote;
   manual = 0;
+  if (t && t.remote) {  // трек не скачан: текст не ищем, показываем только название и обложку
+    LY.loading = false; render(); bus.emit('lyrics-loaded'); return;
+  }
   render(); bus.emit('lyrics-loaded');
   if (!t) return;
   try {
     let d = await fetchLyrics(t);
     if (LY.id !== t.id) return;
-    if (d.kind === 'none' && t.lyrics === '' && current().auto_lyrics && !t.remote) {  // ещё не искали — ищем сами
+    if (d.kind === 'none' && t.lyrics === '' && current().auto_lyrics && !t.remote) {
+      // текст ищет сервер в фоне, как только пошёл звук (см. /api/audio): здесь только ждём результат
       LY.searching = true; render();
-      try { const f = await post('/api/lyrics/' + t.id + '/find'); updateTrack(t.id, { lyrics: f.kind }, false); d = f.kind === 'none' ? f : await reget(t); } catch (e) { /* нет связи — покажем кнопку */ }
+      try { d = await waitForServer(t, 60); } catch (e) { /* нет связи — покажем кнопку */ }
       LY.searching = false;
       if (LY.id !== t.id) return;
     }
@@ -234,6 +252,11 @@ function render(animate = true) {
   if (!t) return;
   if (LY.loading || LY.searching) {
     b.append(h('div', { class: 'ly-off', style: { height: view().clientHeight + 'px' } }, h('h3', {}, LY.searching ? T('Ищу текст…') : T('Загружаю…')), h('p', {}, T('Ищу в базе LRCLIB по названию и исполнителю.'))));
+    return;
+  }
+  if (!LY.lines.length && t.remote) {
+    b.append(h('div', { class: 'ly-off', style: { height: view().clientHeight + 'px' } },
+      h('h3', {}, T('Текст появится после скачивания')), h('p', {}, T('Для треков без скачивания текст не ищется.'))));
     return;
   }
   if (!LY.lines.length) {
