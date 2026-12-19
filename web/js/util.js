@@ -161,7 +161,7 @@ export function initials(t) {
   const w = (t || '?').replace(/[^\p{L}\p{N} ]/gu, '').trim().split(/\s+/);
   return ((w[0] || '?')[0] + (w[1] ? w[1][0] : '')).toUpperCase();
 }
-// знак Pulsar: три кольца пластинки одним цветом
+// знак Velvet Needle: три кольца пластинки одним цветом
 export const MARK = '<svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="5.5"/><circle cx="12" cy="12" r="1.5"/></svg>';
 
 export function hashColor(id) {

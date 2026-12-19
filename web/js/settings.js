@@ -91,7 +91,7 @@ function tabLook() {
     rangeRow('corner', T('Скругление углов'), 'radius', 0, 28, 1, (v) => v + ' px'),
     rangeRow('zoom', T('Масштаб интерфейса'), 'scale', 85, 125, 5, pct),
     row('rows', T('Плотность списка'), null, seg('density', [['compact', T('Компактно')], ['comfortable', T('Обычно')], ['roomy', T('Просторно')]])),
-    row('type', T('Шрифт'), null, seg('font', [['pulsar', 'Pulsar'], ['system', T('Система')], ['serif', T('Антиква')], ['mono', T('Моно')], ['rounded', T('Круглый')]])),
+    row('type', T('Шрифт'), null, seg('font', [['pulsar', 'Geologica'], ['system', T('Система')], ['serif', T('Антиква')], ['mono', T('Моно')], ['rounded', T('Круглый')]])),
     inline('grain', T('Зернистость'), T('Тонкая плёнка поверх фона.'), sw('grain')));
   return g;
 }
@@ -283,7 +283,7 @@ function tabNP() {
   const yt = h('div', { class: 's-row stack' }, h('div', { class: 'desc' }, T('Проверяю, есть ли yt-dlp…')));
   get('/api/status').then((d) => {
     if (d.ytdlp) { yt.replaceChildren(lab('check', T('yt-dlp установлен')), h('div', { class: 'desc' }, T('Версия {v}. Клипы ищутся на YouTube.', { v: d.ytdlp }))); return; }
-    yt.replaceChildren(lab('download', T('Нужен yt-dlp')), h('div', { class: 'desc' }, T('Клипы ищутся через yt-dlp. Pulsar может поставить его сам (pip install --user yt-dlp), это около минуты.')),
+    yt.replaceChildren(lab('download', T('Нужен yt-dlp')), h('div', { class: 'desc' }, T('Клипы ищутся через yt-dlp. Velvet Needle может поставить его сам (pip install --user yt-dlp), это около минуты.')),
       h('div', { class: 's-btns' }, btn('download', T('Установить yt-dlp'), async () => {
         try { await post('/api/ytdlp/install'); startPolling(); toast(T('Устанавливаю yt-dlp, прогресс в «Загрузках»')); } catch (e) { toast(e.message, 'err'); }
       }, 'primary')));
@@ -346,7 +346,7 @@ function tabLyrics() {
     inline('eye', T('Показывать текст'), T('На экране «Сейчас играет» текст идёт рядом с обложкой и прокручивается под трек.'), sw('lyricsOn')),
     inline('player', T('Строка текста в панели плеера'), T('Текущая строка под названием трека.'), sw('lyricsBar')),
     inline('search', T('Искать тексты сами'), T('Для новых треков текст ищется в LRCLIB автоматически.'), sw('auto_lyrics')),
-    inline('globe', T('Искать и на других сайтах'), T('Если в LRCLIB нет текста с таймингами, Pulsar ищет в NetEase Cloud Music, а простой текст — в lyrics.ovh. Найденное проверяется так же строго, как текст из LRCLIB.'), sw('lyrics_more')),
+    inline('globe', T('Искать и на других сайтах'), T('Если в LRCLIB нет текста с таймингами, Velvet Needle ищет в NetEase Cloud Music, а простой текст — в lyrics.ovh. Найденное проверяется так же строго, как текст из LRCLIB.'), sw('lyrics_more')),
     inline('lyrics', T('Прокрутка без таймингов'), T('Если у текста нет таймкодов, строки распределяются по длине трека.'), sw('lyricsPlain')),
     head(T('Вид')),
     row('motion', T('Анимация текста'), T('Как строки появляются при открытии экрана и как загорается новая. «Плавная»: мягкий выезд снизу. «Живая»: с пружинкой, слова слегка подпрыгивают. «Спокойная»: только проявление.'), seg('lyricsAnim', [['flow', T('Плавная')], ['pop', T('Живая')], ['fade', T('Спокойная')], ['off', T('Выкл')]])),
@@ -437,12 +437,12 @@ function tabLib() {
       btn('cloud', T('Импорт плейлиста'), () => { openSettings(false); views.importDialog(); }),
       btn('search', T('Поиск'), () => { openSettings(false); X.go('sc'); }))),
     head(T('Свои треки')),
-    h('div', { class: 's-row stack' }, lab('upload', T('Файлы с компьютера')), h('div', { class: 'desc' }, T('Перетащите файлы или папку в окно плеера. Файлы копируются в папку Pulsar.')),
+    h('div', { class: 's-row stack' }, lab('upload', T('Файлы с компьютера')), h('div', { class: 'desc' }, T('Перетащите файлы или папку в окно плеера. Файлы копируются в папку Velvet Needle.')),
       h('div', { class: 's-btns' },
         btn('upload', T('Добавить файлы'), () => $('#file-in').click()),
         btn('folder', T('Открыть папку с музыкой'), async () => { try { const d = await post('/api/open-folder'); toast(T('Папка с музыкой: ') + d.path, '', 6000); } catch (e) { toast(e.message, 'err'); } }))),
     h('div', { class: 's-row stack' }, lab('folder', T('Подключить папку без копирования')),
-      h('div', { class: 'desc' }, T('Укажите путь к папке с музыкой. Файлы останутся на месте, Pulsar только добавит их в библиотеку.')),
+      h('div', { class: 'desc' }, T('Укажите путь к папке с музыкой. Файлы останутся на месте, Velvet Needle только добавит их в библиотеку.')),
       h('div', { class: 's-inrow' }, h('label', { class: 'field' }, path),
         btn('folder', T('Подключить'), async () => {
           if (!path.value.trim()) { toast(T('Укажите путь к папке'), 'err'); return; }
@@ -462,8 +462,8 @@ function tabSys() {
     const rows = [[T('Версия'), d.version], [T('Память сервера'), d.rss_mb + T(' МБ')], [T('Треков'), d.tracks], ['Python', d.python], ['yt-dlp', d.ytdlp || T('не установлен')], [T('Окно'), act ? (BR[act] || act) : T('обычная вкладка браузера')], [T('Аудиограф'), audiofx.describe()], [T('Данные'), d.data]];
     kv.replaceChildren(...rows.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, String(v))]));
     const opts = [['auto', T('Авто')], ...d.browsers.found.map((b) => [b.id, b.label])];
-    const note = !d.browsers.found.length ? T('Подходящий браузер не найден: Pulsar откроется в обычной вкладке. Установите Chrome или Firefox.')
-      : T('Авто выбирает Chrome, затем Firefox, и берёт Edge, только если больше ничего не установлено. Применится при следующем запуске Pulsar.');
+    const note = !d.browsers.found.length ? T('Подходящий браузер не найден: Velvet Needle откроется в обычной вкладке. Установите Chrome или Firefox.')
+      : T('Авто выбирает Chrome, затем Firefox, и берёт Edge, только если больше ничего не установлено. Применится при следующем запуске Velvet Needle.');
     brHost.replaceChildren(lab('monitor', T('Браузер для окна')), seg('browser', opts), h('div', { class: 'desc' }, note));
   }).catch(() => { brHost.replaceChildren(h('div', { class: 'desc' }, T('Не удалось получить список браузеров.'))); });
   g.append(head(T('Окно приложения')), brHost,
@@ -478,7 +478,7 @@ function tabSys() {
     head(T('Служебное')),
     h('div', { class: 's-row' }, h('div', { class: 's-btns' },
       btn('refresh', T('Сбросить настройки'), async () => { if (!(await confirmBox(T('Сбросить настройки?'), T('Внешний вид и параметры вернутся к стандартным. Треки и плейлисты не изменятся.'), T('Сбросить')))) return; S.settings = { lang: C().lang }; theme.applySettings(S.settings); post('/api/settings', S.settings).catch(() => {}); X.onCfg({ bgStyle: 1, lyricsOn: 1, eqOn: 1, island: 1, clipOn: 1 }); fxpanel.refreshEq(); rebuild(); }),
-      btn('power', T('Выйти из Pulsar'), () => X.quit(), 'danger'))));
+      btn('power', T('Выйти из Velvet Needle'), () => X.quit(), 'danger'))));
   return g;
 }
 

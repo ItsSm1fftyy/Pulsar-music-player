@@ -25,7 +25,7 @@ var (
 
 func msg(text string, flags uintptr) int {
 	t, _ := syscall.UTF16PtrFromString(text)
-	c, _ := syscall.UTF16PtrFromString("Pulsar")
+	c, _ := syscall.UTF16PtrFromString("Velvet Needle")
 	r, _, _ := messageBox.Call(0, uintptr(unsafe.Pointer(t)), uintptr(unsafe.Pointer(c)), flags)
 	return int(r)
 }
@@ -132,7 +132,7 @@ func main() {
 	}
 	cands := pythons()
 	if len(cands) == 0 {
-		if msg("Для работы Pulsar нужен Python 3.8 или новее, а он не найден.\n\nОткрыть страницу загрузки Python? При установке отметьте галочку «Add python.exe to PATH».", 0x14) == 6 {
+		if msg("Для работы Velvet Needle нужен Python 3.8 или новее, а он не найден.\n\nОткрыть страницу загрузки Python? При установке отметьте галочку «Add python.exe to PATH».", 0x14) == 6 {
 			openURL("https://www.python.org/downloads/")
 		}
 		return
@@ -174,11 +174,11 @@ func main() {
 			if strings.Contains(lastErr, "SyntaxError") || strings.Contains(lastErr, "No module named") || lastErr == "" {
 				continue // старый или неполный Python — пробуем следующий
 			}
-			msg("Pulsar не запустился.\n\n"+lastErr+"\n\nПодробности: "+logPath, 0x10)
+			msg("Velvet Needle не запустился.\n\n"+lastErr+"\n\nПодробности: "+logPath, 0x10)
 			return
 		case <-time.After(8 * time.Second): // работает: окно плеера уже открывается, лаунчер больше не нужен
 			return
 		}
 	}
-	msg("Не получилось запустить Pulsar ни одной из найденных версий Python.\n\nНужен Python 3.8 или новее.\n\n"+lastErr, 0x10)
+	msg("Не получилось запустить Velvet Needle ни одной из найденных версий Python.\n\nНужен Python 3.8 или новее.\n\n"+lastErr, 0x10)
 }

@@ -90,7 +90,7 @@ def rss_mb():
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
-    server_version = "Pulsar"
+    server_version = "VelvetNeedle"
 
     def log_message(self, *a):
         pass
@@ -976,7 +976,7 @@ def ytdlp_install(h):
         import importlib
         importlib.invalidate_caches()
         if not ytdlp.available():
-            raise ValueError("yt-dlp установлен, но не найден. Перезапустите Pulsar")
+            raise ValueError("yt-dlp установлен, но не найден. Перезапустите Velvet Needle")
         job.stage = "yt-dlp установлен"
     job = APP.jobs.add("install", "Установка yt-dlp", run)
     h.json({"job": job.id})

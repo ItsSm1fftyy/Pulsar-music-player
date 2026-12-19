@@ -24,11 +24,11 @@ NETEASE_BASE = os.environ.get("PULSAR_NETEASE", "https://music.163.com").rstrip(
 OVH_BASE = os.environ.get("PULSAR_OVH", "https://api.lyrics.ovh").rstrip("/")
 
 DEFAULT_PORT = int(os.environ.get("PULSAR_PORT", "47600"))
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/124.0 Safari/537.36")
-UA_LRC = "Pulsar/%s (local music player)" % VERSION
+UA_LRC = "VelvetNeedle/%s (local music player)" % VERSION
 
 AUDIO_EXT = {".mp3", ".m4a", ".aac", ".flac", ".ogg", ".oga", ".opus", ".wav", ".webm"}
 MIME = {

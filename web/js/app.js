@@ -103,7 +103,7 @@ function paintTrack(t) {
     bc.replaceChildren(); nc.replaceChildren();
     $('#bar-txt b').textContent = T('Ничего не играет'); $('#bar-txt span').textContent = T('Выберите трек в библиотеке');
     $('#np-title').textContent = ''; $('#np-artist').textContent = ''; $('#np-link').hidden = true;
-    $('#bar-fav').classList.remove('on'); document.title = 'Pulsar'; paintRemote(null);
+    $('#bar-fav').classList.remove('on'); document.title = 'Velvet Needle'; paintRemote(null);
     theme.setCoverColors(null); paintAmbient(); return;
   }
   fillCover(bc, t, true); fillCover(nc, t, false);
@@ -472,11 +472,11 @@ async function setLang(v) {
 }
 
 async function quit() {
-  if (!(await confirmBox(T('Выйти из Pulsar?'), T('Музыка остановится, фоновые загрузки прервутся.'), T('Выйти'), true))) return;
+  if (!(await confirmBox(T('Выйти из Velvet Needle?'), T('Музыка остановится, фоновые загрузки прервутся.'), T('Выйти'), true))) return;
   try { await post('/api/shutdown'); } catch (e) { /* сервер уже закрывается */ }
   audio.pause();
   document.body.replaceChildren(h('div', { style: { display: 'grid', placeItems: 'center', height: '100vh', textAlign: 'center', padding: '2rem', background: 'var(--bg)', color: 'var(--fg)' } },
-    h('div', {}, h('h1', { style: { font: '900 2.6rem var(--f-display)' } }, T('Pulsar остановлен')), h('p', { style: { color: 'var(--dim)', marginTop: '.6rem' } }, T('Это окно можно закрыть.')))));
+    h('div', {}, h('h1', { style: { font: '900 2.6rem var(--f-display)' } }, T('Velvet Needle остановлен')), h('p', { style: { color: 'var(--dim)', marginTop: '.6rem' } }, T('Это окно можно закрыть.')))));
   setTimeout(() => window.close(), 300);
 }
 

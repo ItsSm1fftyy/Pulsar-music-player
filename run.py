@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pulsar — локальный музыкальный плеер. Запуск: python run.py"""
+"""Velvet Needle — локальный музыкальный плеер. Запуск: python run.py"""
 import argparse
 import json
 import os
@@ -27,7 +27,7 @@ def port_free(port):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Pulsar — локальный плеер")
+    ap = argparse.ArgumentParser(description="Velvet Needle — локальный плеер")
     ap.add_argument("--port", type=int, default=config.DEFAULT_PORT)
     ap.add_argument("--no-window", action="store_true", help="не открывать окно, только сервер")
     ap.add_argument("--browser", default=None, metavar="NAME",
@@ -36,7 +36,7 @@ def main():
 
     if not port_free(args.port):
         if running_instance(args.port):
-            print("Pulsar уже запущен — открываю окно.")
+            print("Velvet Needle уже запущен — открываю окно.")
             if not args.no_window:
                 launcher.open_window("http://127.0.0.1:%d/" % args.port, args.browser)
             return
@@ -46,7 +46,7 @@ def main():
     port = srv.server_address[1]
     url = "http://127.0.0.1:%d/" % port
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    print("Pulsar работает: %s" % url)
+    print("Velvet Needle работает: %s" % url)
     print("Данные: %s" % config.DATA)
 
     proc = None
@@ -61,7 +61,7 @@ def main():
     except KeyboardInterrupt:
         pass
     srv.shutdown()
-    print("Pulsar остановлен.")
+    print("Velvet Needle остановлен.")
 
 
 if __name__ == "__main__":
