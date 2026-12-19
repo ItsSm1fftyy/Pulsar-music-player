@@ -49,8 +49,9 @@ class Pulsar:
         self.lib = core.Library(self.db, self.settings, self.jobs)
         self.lib.cleanup_leftovers()
         migrate_backgrounds()
-        # файлы, где за mp3-тегом спрятан AAC/Opus, браузер не открывает — чиним в фоне один раз при запуске
-        threading.Thread(target=self.lib.repair_formats, daemon=True, name="repair").start()
+        # файлы, где за mp3-тегом спрятан AAC/Opus, браузер не открывает, а у старых записей неполная длительность:
+        # чиним в фоне при запуске
+        threading.Thread(target=self.lib.repair, daemon=True, name="repair").start()
         self.port = 0
 
     def rev(self):

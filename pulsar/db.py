@@ -164,6 +164,15 @@ class DB:
             self.rev += 1
             return cur.lastrowid
 
+    # ---- разовые исправления данных: номер последнего сделанного
+    def data_version(self):
+        return self.one("PRAGMA user_version")["user_version"]
+
+    def set_data_version(self, n):
+        with self.lock:
+            self.c.execute("PRAGMA user_version=%d" % n)
+            self.c.commit()
+
     # ---- треки
     def add_track(self, **f):
         f.setdefault("added", int(time.time()))
@@ -177,6 +186,11 @@ class DB:
             return
         self.x("UPDATE tracks SET %s WHERE id=?" % ",".join(k + "=?" for k in cols),
                [f[k] for k in cols] + [tid])
+
+    def fix_duration(self, tid, sc_id, dur):
+        """Верная длительность трека, в том числе в уже записанной истории прослушиваний."""
+        self.x("UPDATE tracks SET duration=? WHERE id=?", (dur, tid))
+        self.x("UPDATE history SET dur=? WHERE (tid=? OR sc_id=?) AND dur>0 AND dur<?", (dur, tid, sc_id or None, dur - 1.5))
 
     def add_history(self, **f):
         cols = [k for k in ("ts", "tid", "sc_id", "title", "artist", "cover", "secs", "dur", "ctx") if k in f]

@@ -50,6 +50,38 @@ print("Починка при запуске")
 t2 = upload("second.mp3")
 fixed = app.APP.lib.repair_formats()
 ok("при запуске находятся и чинятся все такие файлы", t2["id"] in fixed, fixed)
+ok("длительность перечитана из настоящего формата", abs(app.APP.db.track(t2["id"])["duration"] - 8) < 0.1, app.APP.db.track(t2["id"])["duration"])
+
+print("Длительность нарезанных файлов")
+for how in ("sample", "tfhd", "trex"):
+    _c = os.path.join(tmp, "cut-%s.m4a" % how)
+    open(_c, "wb").write(ms.fragmented_m4a(135.1, 14, how))
+    d = tags.read_tags(_c)["duration"]
+    ok("длина сложена из всех кусков (%s)" % how, abs(d - 135.1) < 0.03, d)
+_whole = open(_c, "rb").read()
+open(_c, "wb").write(_whole[:len(_whole) // 2 + 5])
+d = tags.read_tags(_c)["duration"]
+ok("обрезанный файл не роняет чтение", 50 < d < 80, d)
+open(_c, "wb").write(_whole)
+t4 = call("POST", "/api/upload?name=cut.m4a", raw=_whole, ctype="application/octet-stream")["track"]
+ok("свой нарезанный файл добавлен с полной длиной", abs(t4["duration"] - 135.1) < 0.03, t4["duration"])
+db = app.APP.db
+for _ in range(100):  # починка при запуске идёт в фоне
+    if db.data_version() >= 1: break
+    time.sleep(0.05)
+ok("новая библиотека отмечена как проверенная", db.data_version() >= 1)
+good = db.track(t2["id"])["duration"]
+db.update_track(t4["id"], duration=20.0156, title="Старая запись")
+db.add_history(ts=1, tid=t4["id"], title="Старая запись", secs=15, dur=20.0156)
+db.add_history(ts=2, tid=t2["id"], title="second", secs=15, dur=good)
+ok("исправленная библиотека второй раз не перечитывается", app.APP.lib.repair_durations() == [] and db.track(t4["id"])["duration"] == 20.0156)
+db.set_data_version(0)
+rev = db.rev
+ok("неполная длительность старой записи исправлена", app.APP.lib.repair_durations() == [t4["id"]] and abs(db.track(t4["id"])["duration"] - 135.1) < 0.03, db.track(t4["id"]))
+ok("верные записи не тронуты", db.track(t2["id"])["duration"] == good, db.track(t2["id"])["duration"])
+ok("открытый плеер узнает об исправлении", db.rev > rev)
+h = {r["ts"]: r["dur"] for r in db.q("SELECT ts, dur FROM history WHERE ts IN (1,2)")}
+ok("в истории прослушиваний длина тоже исправлена", abs(h[1] - 135.1) < 0.03 and h[2] == good, h)
 
 print("Кэш прослушанного не в mp3")
 sid = "1001"
