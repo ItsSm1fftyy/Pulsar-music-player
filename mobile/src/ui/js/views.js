@@ -3,7 +3,7 @@ import { glide } from './glide.js';
 import { get, post, del, patch } from './api.js';
 import { S, refresh, updateTrack, artistOf } from './store.js';
 import * as player from './player.js';
-import { $, h, icon, fmtTime, fmtTotal, fmtCount, plural, bus, toast, initials, hashColor, MARK } from './util.js';
+import { $, h, icon, fmtTime, fmtTotal, fmtCount, plural, pluralCount, bus, toast, initials, hashColor, MARK } from './util.js';
 import { menu, menuAt, modal, confirmBox, promptBox } from './ui.js';
 import { coverUrl } from './api.js';
 import { startPolling } from './jobs.js';
@@ -415,7 +415,7 @@ function artistCard(u) {
   const c = h('div', { class: 'cover round', style: { '--cv': hashColor(u.id) } });
   if (u.avatar) { const img = new Image(); img.alt = ''; img.loading = 'lazy'; img.referrerPolicy = 'no-referrer'; img.onload = () => img.classList.add('ready'); img.src = u.avatar; c.append(img); }
   return h('button', { class: 'artist', type: 'button', title: T('Открыть исполнителя ') + u.name, onclick: () => go('artist/' + u.id) }, c,
-    h('b', {}, u.name), h('span', {}, u.followers ? `${fmtCount(u.followers)} ${plural(u.followers, 'подписчик', 'подписчика', 'подписчиков')}` : T('Исполнитель')));
+    h('b', {}, u.name), h('span', {}, u.followers ? `${fmtCount(u.followers)} ${pluralCount(u.followers, 'подписчик', 'подписчика', 'подписчиков')}` : T('Исполнитель')));
 }
 
 export function showSC(params = '') {

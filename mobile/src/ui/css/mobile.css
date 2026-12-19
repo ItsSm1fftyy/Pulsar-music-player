@@ -147,15 +147,15 @@ body.m-sheet #m-scrim { display: block; }
   .np-right { display: none; }
   body.m-ly .np-right, body.m-ly #np.np-solo .np-right { display: flex; }
 
-  /* Обложка, а за ней фоном плывёт текст песни. Текущая строка стоит в полосе #m-ly-band под обложкой
-     (её высоту lyrics.js узнаёт из --ly-line, его ставит mobile.js). Нет текста или нет таймингов — фона нет. */
+  /* Обложка, а из-под неё выплывает текст песни. Текущая строка стоит в полосе #m-ly-band под обложкой
+     (её высоту lyrics.js узнаёт из --ly-line, его ставит mobile.js, он же ставит --ly-top, нижний край обложки). */
   #m-ly-band { display: none; flex: none; width: 100%; height: 4.6rem; pointer-events: none; }
   body.m-lyflow:not(.m-ly) #np:not(.np-solo) #m-ly-band { display: block; }
   body:not(.m-ly) #np:not(.np-solo) .np-right { display: flex; position: absolute; z-index: 0; left: 0; right: 0;
     top: calc(var(--sa-t) + 3.9rem); bottom: var(--deck-h); pointer-events: none; }
   body:not(.m-ly):not(.m-lyflow) #ly-view { visibility: hidden; }
   body:not(.m-ly) #ly-view { padding: 0 1.1rem;
-    --ly-fade: linear-gradient(transparent, #000 9%, #000 calc(var(--ly-cut, 100%) - 1.6rem), transparent var(--ly-cut, 100%));
+    --ly-fade: linear-gradient(transparent calc(var(--ly-top, 0px) - .6rem), #000 calc(var(--ly-top, 0px) + 1rem), #000 calc(var(--ly-cut, 100%) - 1.6rem), transparent var(--ly-cut, 100%));
     -webkit-mask-image: var(--ly-fade); mask-image: var(--ly-fade); }
   body:not(.m-ly) .ly { font-size: calc(1.45rem * var(--ly-size)); text-align: center; transform-origin: center; }
   body:not(.m-ly) .ly:not(.now) { opacity: .55; }
