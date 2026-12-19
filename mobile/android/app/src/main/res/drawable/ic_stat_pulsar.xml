@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Значок уведомления: кольца Pulsar белым силуэтом -->
+<!-- Значок уведомления: кольца Velvet Needle белым силуэтом -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24" android:tint="#FFFFFF">
     <path android:pathData="M2.51,12 a9.49,9.49 0 1,0 18.98,0 a9.49,9.49 0 1,0 -18.98,0" android:strokeWidth="1.41" android:strokeColor="#FFFFFFFF" android:strokeAlpha="0.6"/>

@@ -34,7 +34,7 @@ public class PlaybackService extends Service {
             try {
                 ctx.startForegroundService(new Intent(ctx, PlaybackService.class));
             } catch (Exception e) {   // Android запрещает запуск из фона: просто показываем уведомление
-                Log.w("Pulsar", "foreground service not started", e);
+                Log.w("Velvet Needle", "foreground service not started", e);
             }
         }
         if (running != null && foreground && !playing) {
@@ -64,7 +64,7 @@ public class PlaybackService extends Service {
         Notification n = build(this, true);
         if (n == null) {
             // плеер ещё не готов (процесс перезапущен системой): уведомление обязательно, сразу закрываемся
-            n = new Notification.Builder(this, ensureChannel(this)).setSmallIcon(R.drawable.ic_stat_pulsar).setContentTitle("Pulsar").build();
+            n = new Notification.Builder(this, ensureChannel(this)).setSmallIcon(R.drawable.ic_stat_pulsar).setContentTitle("Velvet Needle").build();
             startAsForeground(n);
             stopForeground(STOP_FOREGROUND_REMOVE);
             stopSelf();

@@ -17,7 +17,7 @@
     </style>
 
 
-    <!-- Заставка при запуске: тёмный фон интерфейса и логотип Pulsar. На Android 12+ её рисует система
+    <!-- Заставка при запуске: тёмный фон интерфейса и логотип Velvet Needle. На Android 12+ её рисует система
          по атрибутам windowSplashScreen*, на 8–11 показывается drawable/splash. -->
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/pulsarBg</item>

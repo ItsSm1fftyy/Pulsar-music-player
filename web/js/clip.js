@@ -80,7 +80,7 @@ async function find(next) {
 async function removeClip() {
   const t = S.cur; if (!t) return;
   await del(`/api/clip/${t.id}`).catch(() => {});
-  state = 'none'; reset(); toast(T('Клип убран. Pulsar не будет искать его для этого трека'));
+  state = 'none'; reset(); toast(T('Клип убран. Velvet Needle не будет искать его для этого трека'));
 }
 
 function onJobs() {

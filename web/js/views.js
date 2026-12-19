@@ -533,7 +533,7 @@ export function importDialog(prefill = '') {
   };
   const m = modal({ title: T('Импорт плейлиста'), wide: true,
     body: [h('p', {}, T('Вставьте ссылку на плейлист (/sets/…), профиль исполнителя или раздел «Понравилось» (/likes). Все треки скачаются в фоне, порядок сохранится.')),
-      h('label', { class: 'field' }, T('Ссылка'), url), info, h('label', { class: 'field' }, T('Название в Pulsar'), name)],
+      h('label', { class: 'field' }, T('Ссылка'), url), info, h('label', { class: 'field' }, T('Название в Velvet Needle'), name)],
     actions: [{ label: T('Отмена') }, { label: T('Проверить'), id: 'check', run: async () => { await check(); const b = m.btns.go; b.hidden = !looked; return false; } },
       { label: T('Импортировать'), primary: true, id: 'go', run: async () => { if (!looked && !(await check())) return false; await doImport(url.value.trim(), name.value.trim() || looked.title); } }] });
   m.btns.go.hidden = true;

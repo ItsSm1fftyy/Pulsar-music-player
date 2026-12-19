@@ -1,6 +1,6 @@
 // Адреса внешних сервисов и общие константы (как pulsar/config.py).
 // Адреса можно подменить через configure(): так проверки идут на заглушки.
-export const VERSION = '1.3.0-android';
+export const VERSION = '1.3.1-android';
 
 export const config = {
   SC_SITE: 'https://soundcloud.com',
@@ -10,7 +10,7 @@ export const config = {
   NETEASE_BASE: 'https://music.163.com',
   OVH_BASE: 'https://api.lyrics.ovh',
   UA: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
-  UA_LRC: `Pulsar/${VERSION} (local music player)`,
+  UA_LRC: `VelvetNeedle/${VERSION} (local music player)`,
 };
 
 export function configure(over) {

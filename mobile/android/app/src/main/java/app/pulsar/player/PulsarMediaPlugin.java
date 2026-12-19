@@ -43,7 +43,7 @@ public class PulsarMediaPlugin extends Plugin {
     @Override
     public void load() {
         instance = this;
-        session = new MediaSession(getContext(), "Pulsar");
+        session = new MediaSession(getContext(), "Velvet Needle");
         session.setCallback(new MediaSession.Callback() {
             @Override public void onPlay() { send("play", -1); }
             @Override public void onPause() { send("pause", -1); }

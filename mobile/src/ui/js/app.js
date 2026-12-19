@@ -102,7 +102,7 @@ function paintTrack(t) {
     bc.replaceChildren(); nc.replaceChildren();
     $('#bar-txt b').textContent = T('Ничего не играет'); $('#bar-txt span').textContent = T('Выберите трек в библиотеке');
     $('#np-title').textContent = ''; $('#np-artist').textContent = ''; $('#np-link').hidden = true;
-    $('#bar-fav').classList.remove('on'); document.title = 'Pulsar'; paintRemote(null);
+    $('#bar-fav').classList.remove('on'); document.title = 'Velvet Needle'; paintRemote(null);
     theme.setCoverColors(null); paintAmbient(); return;
   }
   fillCover(bc, t, true); fillCover(nc, t, false);

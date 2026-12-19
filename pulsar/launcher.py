@@ -161,7 +161,7 @@ FIREFOX_PREFS = {
     "browser.cache.memory.capacity": 32768,
 }
 FIREFOX_CSS = """@namespace url("http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul");
-/* Pulsar: скрываем вкладки, адресную строку и закладки, остаётся только страница плеера */
+/* Velvet Needle: скрываем вкладки, адресную строку и закладки, остаётся только страница плеера */
 #TabsToolbar, #nav-bar, #PersonalToolbar, #toolbar-menubar, #sidebar-main, #sidebar-box { visibility: collapse !important; }
 """
 
@@ -173,7 +173,7 @@ def _js(v):
 def write_firefox_profile(profile):
     os.makedirs(os.path.join(profile, "chrome"), exist_ok=True)
     with open(os.path.join(profile, "user.js"), "w", encoding="utf-8") as f:
-        f.write("// Создано Pulsar. Файл перезаписывается при каждом запуске.\n")
+        f.write("// Создано Velvet Needle. Файл перезаписывается при каждом запуске.\n")
         for k, v in FIREFOX_PREFS.items():
             f.write('user_pref("%s", %s);\n' % (k, _js(v)))
     with open(os.path.join(profile, "chrome", "userChrome.css"), "w", encoding="utf-8") as f:

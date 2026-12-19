@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-rem Pulsar: запуск без окна консоли. Если ничего не открылось, запустите start-console.bat и посмотрите сообщение.
+rem Velvet Needle: запуск без окна консоли. Если ничего не открылось, запустите start-console.bat и посмотрите сообщение.
 cd /d "%~dp0"
 where pythonw >nul 2>nul
 if %errorlevel%==0 (

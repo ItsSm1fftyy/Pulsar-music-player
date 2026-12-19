@@ -63,7 +63,7 @@ async function discoverClientId() {
     const m = js.match(/client_id\s*:\s*"([0-9a-zA-Z]{32})"/);
     if (m) return m[1];
   }
-  throw new SCError(T('Не удалось получить доступ к SoundCloud (client_id). Возможно, SoundCloud изменил сайт: нужно обновить Pulsar.'));
+  throw new SCError(T('Не удалось получить доступ к SoundCloud (client_id). Возможно, SoundCloud изменил сайт: нужно обновить Velvet Needle.'));
 }
 
 export async function clientId(force = false) {

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Логотип Pulsar (web/icon.svg): расходящиеся кольца с точкой, одноцветный -->
+<!-- Логотип Velvet Needle (web/icon.svg): расходящиеся кольца с точкой, одноцветный -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
     <path android:pathData="M25.91,54 a28.09,28.09 0 1,0 56.18,0 a28.09,28.09 0 1,0 -56.18,0" android:strokeWidth="3.83" android:strokeColor="#FFFFFFFF" android:strokeAlpha="0.55"/>

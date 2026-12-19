@@ -83,7 +83,7 @@ def _discover_client_id():
         m = re.search(r'client_id\s*:\s*"([0-9a-zA-Z]{32})"', js)
         if m:
             return m.group(1)
-    raise SCError("Не удалось получить доступ к SoundCloud (client_id). Обновите Pulsar или установите yt-dlp.")
+    raise SCError("Не удалось получить доступ к SoundCloud (client_id). Обновите Velvet Needle или установите yt-dlp.")
 
 
 def client_id(force=False):
@@ -499,5 +499,5 @@ def user_tracks(uid, kind="toptracks", limit=50):
 
 
 def streamable(n):
-    """Есть ли у трека поток, который Pulsar умеет проиграть (mp3 целиком или кусками)."""
+    """Есть ли у трека поток, который Velvet Needle умеет проиграть (mp3 целиком или кусками)."""
     return bool(_plan(n.get("transcodings") or [])) and n.get("policy") not in ("SNIP", "BLOCK")
