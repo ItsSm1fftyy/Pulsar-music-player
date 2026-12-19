@@ -250,6 +250,9 @@ test('логика плеера на заглушках', async () => {
     const m4a = tags.readTags(m4aFile('M4A Two', 6), 'two.m4a');
     check('теги: m4a', m4a.title === 'M4A Two' && Math.abs(m4a.duration - 6) < 0.01, m4a);
     check('теги: имя файла как запасной вариант', JSON.stringify(tags.guessFromName('Plain Artist - Plain Name.mp3')) === '["Plain Artist","Plain Name"]');
+    const cut = concat(ms.AAC.init, ...ms.AAC.segs.map((x) => x.bytes));
+    const cutDur = tags.readTags(cut, 'cut.m4a').duration;
+    check('нарезанный m4a: длина сложена из всех кусков', Math.abs(cutDur - (258 * 1024) / 44100) < 0.001, cutDur);
     const cp = tags.readTags(concat(ascii('ID3'), new Uint8Array([3, 0, 0, 0, 0, 0, 20]), ascii('TIT2'), be32(7), new Uint8Array(2),
       new Uint8Array([0, 0xcf, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2])), 'x.mp3');
     check('теги: старый cp1251 вместо latin-1', cp.title === 'Привет', cp.title);

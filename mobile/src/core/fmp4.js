@@ -104,6 +104,18 @@ function parseSegment(b, t) {
   return runs;
 }
 
+// Длительность нарезанного файла: в заголовке её нет, складываем длину всех кусков. 0 — файл обычный или испорчен.
+export function fragmentsDuration(b) {
+  try {
+    const moov = kid(b, { body: 0, end: b.length }, 'moov');
+    if (!moov || !kid(b, moov, 'mvex')) return 0;
+    const t = parseInit(b);
+    let ticks = 0;
+    for (const r of parseSegment(b, t)) for (const d of r.durs) ticks += d;
+    return ticks / t.timescale;
+  } catch (e) { return 0; }
+}
+
 // ---------------------------------------------------------------- запись
 const u8 = (...v) => new Uint8Array(v);
 const u16 = (n) => u8((n >> 8) & 255, n & 255);

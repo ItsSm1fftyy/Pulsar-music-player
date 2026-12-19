@@ -1,6 +1,7 @@
 // Минимальное чтение тегов (ID3, FLAC, MP4) и запись ID3 без внешних библиотек (как pulsar/tags.py).
 // Читает из байтов файла: на телефоне файл и так целиком в памяти, когда его добавляют.
 import { ascii, concat, decode, find, equal, u32be, u32le, u24be, u64be, u32bytes, utf8 } from './bytes.js';
+import { fragmentsDuration } from './fmp4.js';
 
 const BR_V1_L3 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0];
 const BR_V1_L2 = [0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 0];
@@ -161,7 +162,7 @@ function mp4Items(buf, start, end, info, depth = 0) {
       let ts = 0, du = 0;
       if (ver === 1 && be - bs >= 32) { ts = u32be(buf, bs + 20); du = u64be(buf, bs + 24); }
       else if (be - bs >= 20) { ts = u32be(buf, bs + 12); du = u32be(buf, bs + 16); }
-      if (ts) info.duration = du / ts;
+      if (ts && du < 0xffffffff) info.duration = du / ts;   // все единицы — «длина неизвестна»
     } else if (MP4_TEXT[name] || name === 'covr') {
       if (bs + 16 <= be && latin(buf, bs + 4, bs + 8) === 'data') {
         const payload = buf.subarray(bs + 16, be);
@@ -182,7 +183,11 @@ function mp4(buf, info) {
     if (size === 1) size = u64be(buf, pos + 8);
     else if (size === 0) size = total - pos;
     if (size < 8) break;
-    if (name === 'moov') { mp4Items(buf.subarray(pos, pos + size), 0, Math.min(size, total - pos), info); break; }
+    if (name === 'moov') {
+      mp4Items(buf.subarray(pos, pos + size), 0, Math.min(size, total - pos), info);
+      info.duration = Math.max(info.duration, fragmentsDuration(buf));
+      break;
+    }
     pos += size;
   }
 }

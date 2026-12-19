@@ -224,7 +224,7 @@ export function prev() {
 }
 
 export function jump(i) { if (i >= 0 && i < P.queue.length) { P.i = i; load(P.queue[i]); bus.emit('queue'); saveSession(true); } }
-export function seek(t) { const d = durationNow(); if (d > 0) { audio.currentTime = clamp(t, 0, d); bus.emit('frame', audio.currentTime, d); } }
+export function seek(t) { const d = durationNow(); if (d > 0) { P.resumeAt = 0; audio.currentTime = clamp(t, 0, d); bus.emit('frame', audio.currentTime, d); } }
 const saveTrackVol = debounce((id, v) => updateTrack(id, { vol: v }), 400);
 export function setVolume(v) {
   v = clamp(v, 0, 1);
@@ -300,7 +300,7 @@ audio.addEventListener('play', () => { P.want = true; });
 audio.addEventListener('play', () => { document.body.classList.add('playing'); document.body.classList.remove('paused'); startLoop(); bus.emit('state'); });
 audio.addEventListener('pause', () => { if (!audio.error && !P.loading) P.want = false; });
 audio.addEventListener('pause', () => { document.body.classList.remove('playing'); document.body.classList.add('paused'); bus.emit('state'); saveSession(true); });
-audio.addEventListener('ended', () => next(true));
+audio.addEventListener('ended', () => { noteDuration(true); next(true); });
 audio.addEventListener('timeupdate', () => {
   if (document.hidden || !running) bus.emit('frame', audio.currentTime, audio.duration);
   const t = track();
@@ -309,13 +309,24 @@ audio.addEventListener('timeupdate', () => {
   if (audio.currentTime > 2) prefetchNext();
   saveSession(false);
 });
-audio.addEventListener('loadedmetadata', () => {
-  const t = track();
+// Треки SoundCloud нарезаны на куски, общей длины в файле нет. Браузер сначала называет длину пришедшего начала
+// (10–80 секунд) и только потом полную. Поэтому в библиотеку идёт лишь большее значение, чем записано,
+// а меньшее — когда файл доигран до конца и длина известна точно.
+const saveDuration = debounce((t) => updateTrack(t.id, { duration: t.duration }), 1000);  // пока длина растёт, не пишем
+function noteDuration(played = false) {
+  const t = track(), d = audio.duration, was = t ? t.duration || 0 : 0;
+  if (!t || !isFinite(d) || !(d > was + 1.5 || (played && !t.remote && d > 0 && d < was - 1.5))) return;
+  updateTrack(t.id, { duration: d }, false);
+  saveDuration(t);
+}
+function onDuration() {
   if (P.resumeAt > 0 && P.resumeAt < audio.duration) { audio.currentTime = P.resumeAt; P.resumeAt = 0; }
-  if (t && isFinite(audio.duration) && Math.abs((t.duration || 0) - audio.duration) > 1.5) updateTrack(t.id, { duration: audio.duration });
+  noteDuration();
   bus.emit('frame', audio.currentTime, audio.duration);
   updatePosition();
-});
+}
+audio.addEventListener('loadedmetadata', onDuration);
+audio.addEventListener('durationchange', onDuration);
 audio.addEventListener('playing', () => { P.errors = 0; if (L && L.t === S.cur && L.mark == null) L.mark = performance.now(); });
 audio.addEventListener('waiting', listenStop);
 audio.addEventListener('pause', listenStop);
