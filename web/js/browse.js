@@ -4,7 +4,7 @@ import { get, post } from './api.js';
 import { S } from './store.js';
 import * as player from './player.js';
 import * as remote from './remote.js';
-import { $, h, icon, fmtTime, fmtCount, plural, bus, toast, hashColor } from './util.js';
+import { $, h, icon, fmtTime, fmtCount, plural, pluralCount, bus, toast, hashColor } from './util.js';
 import { t as T } from './i18n.js';
 import { glide, rectOf } from './glide.js';
 
@@ -119,7 +119,7 @@ function setTile(x) {
 }
 function userTile(u) {
   const c = h('div', { class: 'cover u-ava', style: { '--cv': hashColor(u.id) } }, remoteImg(u.avatar && u.avatar.replace('-t200x200.', '-t300x300.')));
-  return h('a', { class: 'tile user-tile', href: '#/artist/' + u.id }, c, h('b', {}, u.name), h('span', {}, u.followers ? `${fmtCount(u.followers)} ${plural(u.followers, 'подписчик', 'подписчика', 'подписчиков')}` : ''));
+  return h('a', { class: 'tile user-tile', href: '#/artist/' + u.id }, c, h('b', {}, u.name), h('span', {}, u.followers ? `${fmtCount(u.followers)} ${pluralCount(u.followers, 'подписчик', 'подписчика', 'подписчиков')}` : ''));
 }
 const shelfOf = (title, items, make, more) => items.length ? h('section', { class: 'pr-sec' },
   h('div', { class: 'pr-sec-h' }, h('h2', { class: 'section-title' }, title), more || null), h('div', { class: 'scroller tiles' }, ...items.map(make))) : null;
@@ -149,7 +149,7 @@ export async function showArtist(id) {
   const place = [u.city, u.country].filter(Boolean).join(', ');
   const sub = [u.full_name && u.full_name !== u.name ? u.full_name : '', place, u.since ? T('на SoundCloud с {y}', { y: u.since }) : ''].filter(Boolean).join(' · ');
   const nums = [[u.followers, 'подписчик', 'подписчика', 'подписчиков'], [u.tracks, 'трек', 'трека', 'треков'], [u.playlists, 'плейлист', 'плейлиста', 'плейлистов'], [u.followings, 'подписка', 'подписки', 'подписок']]
-    .filter(([n]) => n > 0).map(([n, a, b, c]) => h('span', {}, h('b', {}, fmtCount(n)), ' ' + plural(n, a, b, c)));
+    .filter(([n]) => n > 0).map(([n, a, b, c]) => h('span', {}, h('b', {}, fmtCount(n)), ' ' + pluralCount(n, a, b, c)));
   const bio = u.bio ? h('p', { class: 'pr-bio' }, u.bio) : null;
   const bioMore = bio ? h('button', { class: 'pr-more', type: 'button', onclick: (e) => { bio.classList.toggle('open'); e.currentTarget.textContent = bio.classList.contains('open') ? T('Свернуть') : T('Показать полностью'); } }, T('Показать полностью')) : null;
   const head = h('header', { class: 'pr-head' }, banner,

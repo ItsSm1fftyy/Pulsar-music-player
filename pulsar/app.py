@@ -1090,6 +1090,11 @@ class Server(ThreadingHTTPServer):
     allow_reuse_address = sys.platform != "win32"
     request_queue_size = 16
 
+    def handle_error(self, request, client_address):
+        # окно закрыли или перезагрузили: браузер сам рвёт соединения, это не ошибка и журнал ею засорять незачем
+        if not isinstance(sys.exc_info()[1], ConnectionError):
+            super().handle_error(request, client_address)
+
 
 def create_server(port):
     global APP
