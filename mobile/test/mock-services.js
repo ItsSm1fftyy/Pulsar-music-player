@@ -138,7 +138,16 @@ function handler(req, res) {
   if (p === '/assets/b.js') return out(200, `var e={api:"x",client_id:"${CID.valid}",z:1};`, 'application/javascript');
   // ---- CDN и обложки
   if (p.startsWith('/art/')) return out(200, p.includes('t500x500') ? FIX.big : FIX.cover, 'image/jpeg');
-  if (/^\/cdn\/\d+\.mp3$/.test(p)) return out(200, FIX.tone, 'audio/mpeg');
+  if (/^\/cdn\/\d+\.mp3$/.test(p)) {
+    if (CTL.cut > 0) {   // обрыв: обещан весь файл, отдана половина, дальше пусто
+      const from = Number((/bytes=(\d+)/.exec(req.headers.range || '') || [])[1] || 0), half = FIX.tone.length >> 1;
+      const part = from < half ? FIX.tone.subarray(from, half) : new Uint8Array(0);
+      res.writeHead(206, { 'Content-Type': 'audio/mpeg', 'Content-Range': `bytes ${from}-${from + Math.max(0, part.length - 1)}/${FIX.tone.length}`, 'Content-Length': part.length });
+      if (!part.length) CTL.cut -= 1;
+      return res.end(part);
+    }
+    return out(200, FIX.tone, 'audio/mpeg');
+  }
   if (/^\/cdn\/\d+\.m3u8$/.test(p)) return out(200, '#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:3,\n/cdn/seg0.mp3\n#EXTINF:3,\n/cdn/seg1.mp3\n#EXT-X-ENDLIST\n', 'application/vnd.apple.mpegurl');
   if ((m = /^\/cdn\/seg(\d)\.mp3$/.exec(p))) return out(200, FIX['seg' + m[1]], 'audio/mpeg');
   if ((m = /^\/cdn\/(\d+)\/(aac96|aac160)\/index\.m3u8$/.exec(p))) {

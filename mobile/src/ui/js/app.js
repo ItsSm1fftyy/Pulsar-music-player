@@ -14,7 +14,7 @@ import * as lyricsver from './lyricsver.js';
 import * as theme from './theme.js';
 import * as views from './views.js';
 import './mobile.js';
-import { initJobs, startPolling, toggleJobs, closeJobs } from './jobs.js';
+import { initJobs, startPolling, toggleJobs } from './jobs.js';
 import * as settings from './settings.js';
 import * as browse from './browse.js';
 import * as remote from './remote.js';
@@ -22,13 +22,16 @@ import * as wallpaper from './wallpaper.js';
 import * as npcards from './npcards.js';
 import * as beat from './beat.js';
 import * as statsPage from './stats.js';
-import { modal, confirmBox, promptBox, closeMenu } from './ui.js';
+import { modal, closeMenu } from './ui.js';
 import { $, $$, h, icon, fmtTime, plural, bus, toast, debounce, initials, hashColor, stillFrame } from './util.js';
 import * as record from './record.js';
 import { t as T, DS, LANG, resolveLang, translateStatic } from './i18n.js';
 
 const AUDIO_RE = /\.(mp3|m4a|aac|flac|ogg|oga|opus|wav|webm)$/i;
 let routeNow = 'library';
+
+// Сервер отказал на нажатие в меню или диалоге: показываем причину. Раньше такая ошибка молча уходила в консоль.
+window.addEventListener('unhandledrejection', (e) => { if (e.reason && e.reason.api) { e.preventDefault(); toast(e.reason.message, 'err'); } });
 
 // ============================================================ маршруты
 export function go(route) {
@@ -172,7 +175,6 @@ bus.on('track', (t) => {
   renderQueue();
   updateOffsetLabel();
   if (!t) { lyrics.loadFor(null); return; }
-  const cfg = theme.current();
   if (wantLyrics()) lyrics.loadFor(t); else lyrics.loadFor(null);
   paintCoverColors(t);
 });
@@ -420,7 +422,8 @@ async function openLyricsEditor(t) {
 }
 
 // ============================================================ настройки
-const saveSoon = debounce(() => post('/api/settings', S.settings).catch(() => {}), 400);
+// берём настройки у темы, а не из S.settings: пока ждали, S.settings мог перезаписать старым ответ сервера (store.refresh)
+const saveSoon = debounce(() => post('/api/settings', theme.current()).catch(() => {}), 400);
 const C = () => theme.current();
 
 function setCfg(patch) {
@@ -464,7 +467,7 @@ bus.on('scope-cycle', () => {  // нажатие на экран осцилло�
 // Смена языка: сохраняем настройки сразу (не дожидаясь отложенной записи) и перезагружаем окно.
 // Очередь и место в треке плеер сохраняет перед выгрузкой страницы и восстанавливает после.
 async function setLang(v) {
-  try { await post('/api/settings', S.settings); await flush(); } catch (e) { /* сохранится в браузере */ }
+  try { await post('/api/settings', theme.current()); await flush(); } catch (e) { /* сохранится в браузере */ }
   location.reload();
 }
 

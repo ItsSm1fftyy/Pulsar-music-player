@@ -12,11 +12,12 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) core.
 
 // Ответы и тела запросов копируются, как при обмене JSON: интерфейс меняет свои объекты,
 // и эти изменения не должны незаметно попадать в библиотеку.
+const fail = (e) => Object.assign(new Error(e && e.message ? e.message : T('Ошибка')), { api: true });  // пометка: текст можно показать человеку (см. app.js)
 const copy = (v) => (v && typeof v === 'object' && !(v instanceof Blob) ? structuredClone(v) : v);
 
 export async function api(method, path, body) {
   try { return copy(await core.handle(method, path, copy(body))); }
-  catch (e) { throw new Error(e && e.message ? e.message : T('Ошибка')); }
+  catch (e) { throw fail(e); }
 }
 export const get = (p) => api('GET', p);
 export const post = (p, b = {}) => api('POST', p, b);
@@ -26,7 +27,7 @@ export const del = (p) => api('DELETE', p);
 
 export async function upload(file, onProgress) {
   try { return copy(await core.upload(file, onProgress)); }
-  catch (e) { throw new Error(e && e.message ? e.message : T('Ошибка')); }
+  catch (e) { throw fail(e); }
 }
 
 export const putBlob = (path, blob) => api('PUT', path, blob);

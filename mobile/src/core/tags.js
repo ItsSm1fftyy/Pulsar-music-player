@@ -44,9 +44,18 @@ function image(b) {
   return c.length ? b.slice(Math.min(...c)) : null;
 }
 
+// Обратное преобразование «unsynchronisation»: после каждого FF в тег вставлен лишний ноль
+function unsync(b) {
+  const out = new Uint8Array(b.length);
+  let n = 0;
+  for (let i = 0; i < b.length; i++) { out[n++] = b[i]; if (b[i] === 0xff && b[i + 1] === 0) i++; }
+  return out.subarray(0, n);
+}
+
 function id3(buf, info) {
   const ver = buf[3], flags = buf[5], size = syncsafe(buf, 6);
-  const data = buf.subarray(10, 10 + size);
+  let data = buf.subarray(10, 10 + size);
+  if (flags & 0x80 && ver < 4) data = unsync(data);  // в 2.2 и 2.3 так закодирован весь тег: без этого обложка читалась битой
   let pos = 0;
   if (flags & 0x40 && ver >= 3 && data.length >= 4) pos = ver === 4 ? syncsafe(data, 0) : u32be(data, 0) + 4;
   const hdr = ver === 2 ? 6 : 10;
@@ -55,7 +64,12 @@ function id3(buf, info) {
     if (ver === 2) { fid = latin(data, pos, pos + 3); fsz = u24be(data, pos + 3); }
     else { fid = latin(data, pos, pos + 4); fsz = ver === 4 ? syncsafe(data, pos + 4) : u32be(data, pos + 4); }
     if (!fid.replace(/\x00/g, '') || fsz <= 0) break;
-    const body = data.subarray(pos + hdr, pos + hdr + fsz);
+    let body = data.subarray(pos + hdr, pos + hdr + fsz);
+    if (ver === 4) {  // в 2.4 — каждый кадр отдельно, у кадра может быть ещё и поле с длиной
+      const ff = data[pos + 9];
+      if (ff & 1) body = body.subarray(4);
+      if (ff & 2) body = unsync(body);
+    }
     pos += hdr + fsz;
     if ((fid === 'TIT2' || fid === 'TT2') && !info.title) info.title = text(body);
     else if ((fid === 'TPE1' || fid === 'TP1') && !info.artist) info.artist = text(body);

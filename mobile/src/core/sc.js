@@ -182,10 +182,11 @@ export async function hydrate(items) {
 export async function followShort(url) {
   let host = '';
   try { host = new URL(url).host.toLowerCase(); } catch (e) { return url; }
-  if (['on.soundcloud.com', 'm.soundcloud.com', 'soundcloud.app.goo.gl'].includes(host)) {
-    try { return (await open(url, null, 'text')).url || url; } catch (e) { return url; }
+  if (['on.soundcloud.com', 'soundcloud.app.goo.gl'].includes(host)) {
+    try { url = (await open(url, null, 'text')).url || url; } catch (e) { return url; }
   }
-  return url;
+  // ссылка из мобильной версии сайта: те же страницы, но API знает только основной адрес
+  return url.replace(/^(https?:\/\/)m\.soundcloud\.com(?=[/?#]|$)/i, '$1soundcloud.com');
 }
 
 async function paged(path) {
@@ -398,9 +399,10 @@ async function copyProgressive(url, rel, progress, cancelled) {
     if (data.length) await P.fs.append(rel, data);
     got += data.length;
     if (progress && total) progress(Math.min(0.99, got / total));
-    if (!data.length || !total || got >= total) break;
+    if (!data.length || (total ? got >= total : data.length < CHUNK)) break;
   }
   if (got < 1024) throw new SCError(T('Слишком короткий файл'));
+  if (total && got < total) throw new SCError(T('Загрузка оборвалась'));  // без этого в библиотеку попал бы трек без хвоста
 }
 
 // Куски потока: качаются по несколько сразу, а записываются строго по порядку

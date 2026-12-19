@@ -78,9 +78,23 @@ function listenFlush() {
 const L_ts = (t) => t._listenTs || Math.floor(Date.now() / 1000);
 function listenStart(t) { listenFlush(); t._listenTs = Math.floor(Date.now() / 1000); t._ctx = P.ctx || ''; L = { t, secs: 0, mark: null }; }
 
+// Трек из очереди уже не в библиотеке (удалили в другом окне): убираем все такие и берём следующий
+function skipMissing(autoplay) {
+  const has = (x) => S.byId.has(x);
+  P.i = P.queue.slice(0, Math.max(0, P.i)).filter(has).length;
+  P.queue = P.queue.filter(has); P.orig = P.orig.filter(has);
+  bus.emit('queue');
+  if (P.i >= P.queue.length) {
+    if (P.repeat !== 'all' || !P.queue.length) { P.i = P.queue.length - 1; audio.pause(); bus.emit('state'); return; }
+    P.i = 0;
+  }
+  load(P.queue[P.i], autoplay);
+}
+
 function load(id, autoplay = true, startAt = 0) {
   const t = S.byId.get(id);
-  if (!t) return next(true);
+  if (!t) { skipMissing(autoplay); return; }
+  if (fadingOut) stopFade();  // плавная пауза прошлого трека не должна остановить новый
   S.cur = t;
   listenStart(t);
   P.counted = false; P.resumeAt = startAt; P.want = autoplay; P.loading = null; prefetched = null;
@@ -166,26 +180,30 @@ export function toggle() {
     return;
   }
   if (P.loading) { P.want = !P.want; paintLoading(); bus.emit('state'); return; }
-  if (audio.paused) { if (fading()) fadeTo(1); audio.play().catch(() => {}); } else if (fading()) fadeTo(0, () => audio.pause()); else audio.pause();
+  if (audio.paused || fadingOut) { if (fading() || fadingOut) fadeTo(1); if (audio.paused) audio.play().catch(() => {}); } else if (fading()) fadeTo(0, () => audio.pause()); else audio.pause();
 }
 
 // Плавная пауза: громкость уходит в ноль за четверть секунды, потом пауза; при запуске так же нарастает
 const fading = () => !!current().fadePause && !document.hidden && !isLow();
-let fadeTimer = 0;
+let fadeTimer = 0, fadingOut = false;
+function stopFade() { clearInterval(fadeTimer); fadingOut = false; P.fade = 1; fx.applyVolume(); }
 function fadeTo(target, done) {
-  clearInterval(fadeTimer);
+  clearInterval(fadeTimer); fadingOut = target === 0;
   if (target > 0 && audio.paused) { P.fade = 0; fx.applyVolume(); }
   const start = P.fade, t0 = performance.now(), dur = 260;
   fadeTimer = setInterval(() => {
     const k = Math.min(1, (performance.now() - t0) / dur);
     P.fade = start + (target - start) * k; fx.applyVolume();
-    if (k >= 1) { clearInterval(fadeTimer); if (done) done(); if (target === 0) { P.fade = 1; setTimeout(() => fx.applyVolume(), 30); } }
+    if (k >= 1) { clearInterval(fadeTimer); fadingOut = false; if (done) done(); if (target === 0) { P.fade = 1; setTimeout(() => fx.applyVolume(), 30); } }
   }, 16);
 }
 
 export function next(auto = false) {
   if (!P.queue.length) return;
-  if (auto && P.repeat === 'one') { audio.currentTime = 0; audio.play().catch(() => {}); return; }
+  if (auto && P.repeat === 'one' && S.cur) {  // каждый повтор — отдельное прослушивание для статистики
+    listenStart(S.cur); P.counted = false;
+    audio.currentTime = 0; audio.play().catch(() => {}); return;
+  }
   let n = P.i + 1;
   if (n >= P.queue.length) {
     if (P.repeat === 'all' || !auto) {
@@ -226,7 +244,6 @@ export function volumeModeChanged() { fx.applyVolume(); bus.emit('volume'); }
 export function toggleMute() { audio.muted = !audio.muted; saveSettings(); bus.emit('volume'); }
 export function toggleShuffle() {
   P.shuffle = !P.shuffle;
-  const cur = P.queue[P.i];
   // уже сыгранное (и текущий трек) остаётся позади, перемешивается или возвращается к порядку только то, что впереди:
   // иначе сыгранные треки снова попадали в очередь и повторялись
   const played = P.i >= 0 ? P.queue.slice(0, P.i + 1) : [];
@@ -254,6 +271,7 @@ export function dequeue(i) {
   const oi = P.orig.indexOf(id); if (oi >= 0) P.orig.splice(oi, 1);
   if (i < P.i) P.i -= 1;
   bus.emit('queue');
+  saveSession(true);
 }
 export function forget(ids) {  // трек удалён из библиотеки
   const set = new Set(ids), cur = P.queue[P.i];
@@ -261,6 +279,7 @@ export function forget(ids) {  // трек удалён из библиотек�
   if (set.has(cur)) { audio.pause(); audio.removeAttribute('src'); P.i = -1; S.cur = null; bus.emit('track', null); }
   else P.i = P.queue.indexOf(cur);
   bus.emit('queue');
+  saveSession(true);
 }
 
 export function restore() {

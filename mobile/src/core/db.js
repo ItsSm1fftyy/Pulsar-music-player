@@ -73,10 +73,19 @@ export class DB {
 
   async load() {
     await this._loadHistory();
-    let raw = await P.fs.readText(DB_FILE);
-    if (!raw) raw = await P.fs.readText(DB_FILE + '.tmp');  // сохранение прервалось между записью и переименованием
-    if (!raw) return;
-    const d = JSON.parse(raw);
+    // .tmp — на случай, если сохранение прервалось между записью и переименованием
+    let d = null, broken = null;
+    for (const f of [DB_FILE, DB_FILE + '.tmp']) {
+      const raw = await P.fs.readText(f);
+      if (!raw) continue;
+      try { d = JSON.parse(raw); } catch (e) { broken = broken || raw; }
+      if (d && typeof d === 'object') break;
+      d = null;
+    }
+    if (!d) {  // прочитать нечего: испорченный файл откладываем в сторону, приложение открывается с пустой библиотекой
+      if (broken) await P.fs.write(DB_FILE.replace('.json', '.broken.json'), broken).catch(() => {});
+      return;
+    }
     for (const t of d.tracks || []) this.tracks.set(t.id, { ...DEFAULTS, ...t });
     for (const p of d.playlists || []) this.pls.set(p.id, { sc_url: null, created: 0, items: [], ...p });
     for (const [id, artist, verdict, ts] of d.heard || []) this.heard.set(id, { artist, verdict, ts });
@@ -215,7 +224,7 @@ export class DB {
   // Как INSERT OR IGNORE: трек уже в плейлисте — ничего не меняется
   playlistAdd(pid, tid, pos = null) {
     const p = this.pls.get(pid);
-    if (!p || p.items.some((x) => x.t === tid)) return;
+    if (!p || !this.tracks.has(tid) || p.items.some((x) => x.t === tid)) return;
     if (pos === null || pos === undefined) pos = p.items.reduce((m, x) => Math.max(m, x.pos), -1) + 1;
     p.items.push({ t: tid, pos });
     this._changed();

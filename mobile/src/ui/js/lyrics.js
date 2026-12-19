@@ -1,6 +1,6 @@
 // Тексты песен: разбор LRC, показ, синхронизация, ручной скролл.
 import { get, put, post, patch } from './api.js';
-import { S, updateTrack, refresh } from './store.js';
+import { updateTrack, refresh } from './store.js';
 import { audio, track, seek } from './player.js';
 import { bus, h, clamp, debounce, icon, toast } from './util.js';
 import { current } from './theme.js';
@@ -80,7 +80,7 @@ async function waitForServer(t, secs) {
 }
 
 export async function loadFor(t) {
-  LY.id = t ? t.id : null; LY.idx = -2; LY.lines = []; LY.kind = 'none'; LY.lrcOff = 0; LY.loading = !!t && !t.remote;
+  LY.id = t ? t.id : null; LY.idx = -2; LY.lines = []; LY.kind = 'none'; LY.lrcOff = 0; LY.loading = !!t && !t.remote; LY.searching = false;
   manual = 0;
   if (t && t.remote) {  // трек не скачан: текст не ищем, показываем только название и обложку
     LY.loading = false; render(); bus.emit('lyrics-loaded'); return;
@@ -94,11 +94,14 @@ export async function loadFor(t) {
       // текст ищет сервер в фоне, как только пошёл звук (см. /api/audio): здесь только ждём результат
       LY.searching = true; render();
       try { d = await waitForServer(t, 60); } catch (e) { /* нет связи — покажем кнопку */ }
+      if (LY.id !== t.id) return;  // включили другой трек: его состояние не трогаем
       LY.searching = false;
-      if (LY.id !== t.id) return;
     }
     apply(d, t);
-  } catch (e) { LY.kind = 'none'; }
+  } catch (e) {
+    if (LY.id !== t.id) return;
+    LY.kind = 'none';
+  }
   LY.loading = false;
   render(); bus.emit('lyrics-loaded');
 }
@@ -173,6 +176,7 @@ function apply(d, t) {
 
 export function invalidate(id) { cache.delete(id); }
 const reget = (t) => { cache.delete(t.id); return fetchLyrics(t); };
+const gone = (t) => { const c = track(); return !c || c.id !== t.id; };  // пока ждали ответа, включили другой трек
 
 // Пользователь выбрал вариант текста из списка LRCLIB
 export async function useCandidate(c) {
@@ -180,7 +184,7 @@ export async function useCandidate(c) {
   const r = await post('/api/lyrics/' + t.id + '/use', { id: c.id, artist: c.artist, title: c.title, duration: c.duration });
   updateTrack(t.id, { lyrics: r.kind }, false);
   const d = await reget(t);
-  apply(d, t); render(); forceSync();
+  if (!gone(t)) { apply(d, t); render(); forceSync(); }
   return d;
 }
 
@@ -220,9 +224,12 @@ export async function findAgain() {
     const f = await post('/api/lyrics/' + t.id + '/find');
     updateTrack(t.id, { lyrics: f.kind }, false);
     const d = f.kind === 'none' ? f : await reget(t);
+    if (gone(t)) return;
     apply(d, t); bus.emit('lyrics-found', d.kind);
+  } catch (e) {
+    if (gone(t)) return;
+    bus.emit('lyrics-error', e.message);
   }
-  catch (e) { bus.emit('lyrics-error', e.message); }
   LY.searching = false; render(); forceSync();
 }
 

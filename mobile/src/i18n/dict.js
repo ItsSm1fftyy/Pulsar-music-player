@@ -88,6 +88,7 @@ export const DICT = {
   "поток AAC не разобрать: ": ["потік AAC не розібрати: ","can't parse the AAC stream: ","AAC-Stream nicht lesbar: ","no se puede leer la transmisión AAC: "],
   "Не удалось скачать поток: {0}": ["Не вдалося завантажити потік: {0}","Couldn't download the stream: {0}","Stream konnte nicht geladen werden: {0}","No se pudo descargar la transmisión: {0}"],
   "Сервер перестал отдавать файл по частям": ["Сервер перестав віддавати файл частинами","The server stopped serving the file in parts","Der Server liefert die Datei nicht mehr in Teilen","El servidor dejó de enviar el archivo por partes"],
+  "Загрузка оборвалась": ["Завантаження обірвалося","The download was cut off","Der Download ist abgebrochen","La descarga se cortó"],
   "Слишком короткий файл": ["Занадто короткий файл","File is too short","Datei ist zu kurz","El archivo es demasiado corto"],
   "Поток зашифрован": ["Потік зашифровано","The stream is encrypted","Der Stream ist verschlüsselt","La transmisión está cifrada"],
   "Пустой плейлист HLS": ["Порожній плейлист HLS","Empty HLS playlist","Leere HLS-Playlist","Lista HLS vacía"],

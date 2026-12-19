@@ -17,6 +17,8 @@ import { nodePlatform } from './node-platform.js';
 import { concat, ascii, equal } from '../src/core/bytes.js';
 import * as sc from '../src/core/sc.js';
 import { Jobs } from '../src/core/jobs.js';
+import { DB } from '../src/core/db.js';
+import { Settings } from '../src/core/settings.js';
 
 const fails = [];
 function check(name, cond, extra = '') {
@@ -451,9 +453,52 @@ test('логика плеера на заглушках', async () => {
     await call('DELETE', `/api/wallpapers/${wid}`);
     check('обои удалены', (await call('GET', '/api/wallpapers'))[1].items.length === 0 && !(await fs.readdir(path.join(tmp, 'data', 'wallpapers'), { recursive: true })).some((n) => n.includes(wid)));
 
+    console.log('== обрывы и испорченные файлы');
+    check('мобильная ссылка ведёт на основной сайт', await sc.followShort('https://m.soundcloud.com/a/b?x=1') === 'https://soundcloud.com/a/b?x=1');
+    const had = (await state()).tracks.length;
+    ms.CTL.cut = 1;
+    await call('POST', '/api/sc/add', { sc_id: '2004', title: 'Low Orbit', artist: 'Okra Tide' });
+    let cutJobs = await waitJobs();
+    ms.CTL.cut = 0;
+    check('обрезанный файл не попадает в библиотеку', (await state()).tracks.length === had && cutJobs[cutJobs.length - 1].state === 'error', cutJobs[cutJobs.length - 1]);
+    {
+      const tag = (ver, flags, ff, body) => {
+        const fr = concat(ascii('APIC'), new Uint8Array(ver === 4 ? [0, 0, body.length >> 7, body.length & 127] : [0, 0, body.length >> 8, body.length & 255]), new Uint8Array([0, ff]), body);
+        const whole = flags ? stuff(fr) : fr;
+        return concat(ascii('ID3'), new Uint8Array([ver, 0, flags, 0, 0, whole.length >> 7, whole.length & 127]), whole, ms.FIX.tone);
+      };
+      const stuff = (b) => { const o = []; b.forEach((x, i) => { o.push(x); if (x === 0xff && (b[i + 1] === 0 || b[i + 1] >= 0xe0)) o.push(0); }); return new Uint8Array(o); };
+      const jpg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, ...Array(20).fill([1, 0xff, 0, 2]).flat(), 0xff, 0xd9]);
+      const pic = concat(new Uint8Array([0]), ascii('image/jpeg'), new Uint8Array([0, 3, 0]), jpg);
+      check('ID3v2.3 с unsynchronisation: обложка целая', equal(tags.readTags(tag(3, 0x80, 0, pic), 'a.mp3').cover, jpg));
+      check('ID3v2.4 с unsynchronisation: обложка целая', equal(tags.readTags(tag(4, 0, 3, concat(new Uint8Array(4), stuff(pic))), 'a.mp3').cover, jpg));
+      check('обычный тег читается как раньше', equal(tags.readTags(tag(3, 0, 0, pic), 'a.mp3').cover, jpg));
+    }
+    {
+      await app.db.flush();
+      const lib = path.join(tmp, 'data', 'library.json'), good = await fs.readFile(lib, 'utf8'), count = JSON.parse(good).tracks.length;
+      await fs.writeFile(lib, good.slice(0, 50)); await fs.writeFile(lib + '.tmp', good);
+      let db = new DB(); await db.load();
+      check('испорченная библиотека читается из временной копии', db.tracks.size === count, db.tracks.size);
+      await fs.rm(lib + '.tmp');
+      db = new DB(); await db.load();
+      check('без копии приложение открывается с пустой библиотекой, старый файл отложен', db.tracks.size === 0 && (await fs.readFile(lib.replace('.json', '.broken.json'), 'utf8')) === good.slice(0, 50));
+      await fs.writeFile(lib, good);
+      const sf = path.join(tmp, 'data', 'settings.json'), was = await fs.readFile(sf, 'utf8').catch(() => null);
+      const st1 = new Settings();
+      await Promise.all(Array.from({ length: 12 }, (_, i) => st1.replace({ n: i })));
+      check('одновременные сохранения настроек: остаётся последнее', JSON.parse(await fs.readFile(sf, 'utf8')).n === 11);
+      await fs.rename(sf, sf + '.tmp');
+      const st2 = new Settings(); await st2.load();
+      check('настройки читаются из временной копии', st2.get('n') === 11);
+      await fs.rm(sf + '.tmp');
+      if (was !== null) await fs.writeFile(sf, was);
+    }
+
     console.log('== плейлисты и сохранение на диск');
     [s, d] = await call('POST', '/api/playlists', { name: 'Мой', ids: [nr.id, localId] });
     const pid = d.id;
+    await call('POST', `/api/playlists/${pid}/add`, { ids: [987654] });
     await call('POST', `/api/playlists/${pid}/order`, { ids: [localId, nr.id] });
     await call('PATCH', `/api/playlists/${pid}`, { name: 'Мой плейлист' });
     st = await state();
