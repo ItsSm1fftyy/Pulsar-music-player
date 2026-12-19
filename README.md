@@ -4,7 +4,7 @@
 
 Музыкальный плеер для своих файлов и SoundCloud. Вся музыка в одной библиотеке, тексты песен идут слово за словом, плейлисты импортируются целиком. Без аккаунта и рекламы, музыка хранится у вас.
 
-*A music player for your own files and SoundCloud: one library, word-by-word synced lyrics, whole-playlist import, equalizer and listening stats. Windows, macOS, Linux and Android. The interface is available in English, German, Spanish, Ukrainian and Russian.*
+*A music player for your own files and SoundCloud: one library, word-by-word synced lyrics, whole-playlist import, equalizer and listening stats. Windows, macOS, Linux and Android. The interface is available in English, German, Spanish, Ukrainian and Russian. Open source, MIT license.*
 
 > Это ветка **android**: ПК-версия вместе с приложением для телефона в папке [`mobile/`](mobile/README.md). Основная ветка: [`main`](https://github.com/ItsSm1fftyy/Pulsar-music-player/tree/main).
 
@@ -12,9 +12,9 @@
 
 | Система | Файл | Что нужно |
 |---|---|---|
-| **Windows** | [Velvet-Needle-1.4.0-PC.zip](https://github.com/ItsSm1fftyy/Pulsar-music-player/releases/download/v1.4.0/Velvet-Needle-1.4.0-PC.zip) | [Python](https://www.python.org/downloads/) 3.8 или новее, Chrome или Firefox |
+| **Windows** | [Velvet-Needle-1.4.1-PC.zip](https://github.com/ItsSm1fftyy/Pulsar-music-player/releases/download/v1.4.1/Velvet-Needle-1.4.1-PC.zip) | [Python](https://www.python.org/downloads/) 3.8 или новее, Chrome или Firefox |
 | **macOS, Linux** | тот же архив | то же самое |
-| **Android** | [Velvet-Needle-1.4.0.apk](https://github.com/ItsSm1fftyy/Pulsar-music-player/releases/download/v1.4.0/Velvet-Needle-1.4.0.apk) | Android 8.0 или новее |
+| **Android** | [Velvet-Needle-1.4.1.apk](https://github.com/ItsSm1fftyy/Pulsar-music-player/releases/download/v1.4.1/Velvet-Needle-1.4.1.apk) | Android 8.0 или новее |
 
 Все версии и список изменений: [Releases](https://github.com/ItsSm1fftyy/Pulsar-music-player/releases).
 
@@ -118,8 +118,14 @@ python tests/test_launcher.py      # выбор браузера
 - [docs/performance.md](docs/performance.md): память, нагрузка на процессор и замеры
 - [tools/launcher](tools/launcher): исходник `Velvet Needle.exe`
 
+## Лицензия
+
+Velvet Needle распространяется по лицензии [MIT](LICENSE). Код можно свободно использовать, изменять и распространять, в том числе в своих проектах. Нужно только сохранить текст лицензии и имена авторов. Программа предоставляется как есть, без гарантий.
+
+Шрифт Geologica распространяется по лицензии [OFL](web/fonts/LICENSE-Geologica.txt). Лицензия относится к плееру, а не к музыке, обложкам и текстам песен, которые вы через него открываете.
+
 ## О правах
 
 Скачивайте то, что вам разрешено слушать, и поддерживайте исполнителей. Загрузка с SoundCloud может нарушать правила сервиса или права авторов, ответственность за использование лежит на вас.
 
-Исполнители, треки и обложки на картинках придуманы. Шрифт Geologica распространяется по лицензии [OFL](web/fonts/LICENSE-Geologica.txt).
+Исполнители, треки и обложки на картинках придуманы.
