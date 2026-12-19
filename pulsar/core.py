@@ -397,7 +397,7 @@ class Library:
             dest = move_into(part, dest)
 
         dur = info.get("duration") or 0
-        if not dur or info.get("policy") == "SNIP":
+        if not dur or info.get("policy") == "SNIP" or dest.lower().endswith(".m4a"):  # в m4a длина точная
             dur = tags.read_tags(dest)["duration"] or dur
         with self.import_lock:
             dupe = None if replace else self.db.find_dupe(info.get("sc_id") or None, info.get("url") or None)
@@ -473,9 +473,33 @@ class Library:
                 self._rm(part)
                 continue
             self.db.update_track(r["id"], file=new if os.path.isabs(r["file"]) else os.path.relpath(new, config.MUSIC))
+            real = tags.read_tags(new)["duration"]  # раньше длина считалась по файлу как по mp3
+            if real > 0:
+                self.db.update_track(r["id"], duration=real)
             self._rm(path)  # на Windows играющий файл не удалить — останется лишним, но в библиотеке уже новый
             fixed.append(r["id"])
         return fixed
+
+    def repair_durations(self):
+        """До версии 1.4.1 плеер записывал длину только начала трека (10–80 секунд): Firefox сообщает её раньше
+        полной. Один раз перечитываем длину из файлов. Возвращает id исправленных."""
+        if self.db.data_version() >= 1:
+            return []
+        fixed = []
+        for r in self.db.q("SELECT id, file, duration, sc_id FROM tracks"):
+            path = self.audio_path(r)
+            if not path.lower().endswith((".m4a", ".mp4")):
+                continue
+            real = tags.read_tags(path)["duration"]
+            if real > 0 and abs(real - r["duration"]) > 1.5:
+                self.db.fix_duration(r["id"], r["sc_id"], real)
+                fixed.append(r["id"])
+        self.db.set_data_version(1)
+        return fixed
+
+    def repair(self):
+        self.repair_formats()
+        self.repair_durations()
 
     def cleanup_leftovers(self):
         for folder in (config.MUSIC, config.TMP):

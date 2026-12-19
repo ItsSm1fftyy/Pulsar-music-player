@@ -118,6 +118,30 @@ def make_m4a(path, seconds, title, artist):
         f.write(fake_m4a(seconds, title, artist))
 
 
+def fragmented_m4a(seconds, parts=4, how="sample", rate=44100):
+    """AAC, нарезанный на куски, как его отдаёт SoundCloud: в заголовке длина 0, звук в блоках moof + mdat.
+    how — где записана длина сэмпла: sample (у каждого), tfhd (у куска), trex (одна на весь файл)."""
+    def box(name, *body):
+        body = b"".join(body)
+        return struct.pack(">I", len(body) + 8) + name + body
+
+    def u32(*v):
+        return struct.pack(">%dI" % len(v), *v)
+    total = round(seconds * rate / 1024)
+    moov = box(b"moov", box(b"mvhd", u32(0, 0, 0, 1000, 0), b"\0" * 80),
+               box(b"trak", box(b"tkhd", u32(7, 0, 0, 1), b"\0" * 68),
+                   box(b"mdia", box(b"mdhd", u32(0, 0, 0, rate, 0), b"\x55\xc4\0\0"), box(b"hdlr", u32(0, 0), b"soun", b"\0" * 13))),
+               box(b"mvex", box(b"trex", u32(0, 1, 1, 1024 if how == "trex" else 0, 0, 0))))
+    out = box(b"ftyp", b"isom\0\0\0\0isom") + moov
+    for i in range(parts):
+        n = total * (i + 1) // parts - total * i // parts
+        tfhd = box(b"tfhd", u32(0x020008, 1, 1024)) if how == "tfhd" else box(b"tfhd", u32(0x020000, 1))
+        row = [1024, 4] if how == "sample" else [4]
+        trun = box(b"trun", u32(0x000301 if how == "sample" else 0x000201, n, 0), u32(*(row * n)))
+        out += box(b"styp", b"msdh\0\0\0\0") + box(b"moof", box(b"mfhd", u32(0, i + 1)), box(b"traf", tfhd, trun)) + box(b"mdat", b"\0" * 4 * n)
+    return out
+
+
 def make_aac(path, seconds=8):
     if not shutil.which("ffmpeg"):
         with open(path, "wb") as f:

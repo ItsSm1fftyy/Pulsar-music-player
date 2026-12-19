@@ -196,7 +196,7 @@ def _mp4_items(buf, start, end, info, depth=0):
                 ts, du = struct.unpack(">II", buf[body_s + 12:body_s + 20])
             else:
                 ts, du = 0, 0
-            if ts:
+            if ts and du not in (0xFFFFFFFF, 0xFFFFFFFFFFFFFFFF):  # все единицы — «длина неизвестна»
                 info["duration"] = du / ts
         elif name in (b"\xa9nam", b"\xa9ART", b"\xa9alb", b"covr"):
             d = body_s
@@ -210,10 +210,91 @@ def _mp4_items(buf, start, end, info, depth=0):
         pos += size
 
 
+def _boxes(buf, start, end):
+    """Блоки mp4 внутри buf[start:end]: (имя, начало содержимого, конец)."""
+    while start + 8 <= end:
+        size, name = struct.unpack(">I4s", buf[start:start + 8])
+        hdr = 8
+        if size == 1 and start + 16 <= end:
+            size = struct.unpack(">Q", buf[start + 8:start + 16])[0]
+            hdr = 16
+        elif size == 0:
+            size = end - start
+        if size < hdr:
+            return
+        yield name, start + hdr, min(start + size, end)
+        start += size
+
+
+def _fragment_track(buf):
+    """Звуковая дорожка файла, нарезанного на фрагменты: (номер, тиков в секунде, длина сэмпла по умолчанию).
+    None, если файл обычный: у него вся длина в заголовке."""
+    moov = next(_boxes(buf, 0, len(buf)))
+    kids = list(_boxes(buf, moov[1], moov[2]))
+    defaults = {}
+    for name, s, e in kids:
+        if name == b"mvex":
+            for n, a, _ in _boxes(buf, s, e):
+                if n == b"trex":
+                    tid, _, dur = struct.unpack(">III", buf[a + 4:a + 16])
+                    defaults[tid] = dur
+    if not defaults:
+        return None
+    for name, s, e in kids:
+        if name != b"trak":
+            continue
+        tid = scale = 0
+        sound = False
+        for n, a, b in _boxes(buf, s, e):
+            if n == b"tkhd":
+                p = a + (20 if buf[a] == 1 else 12)
+                tid = struct.unpack(">I", buf[p:p + 4])[0]
+            elif n == b"mdia":
+                for m, c, _ in _boxes(buf, a, b):
+                    if m == b"mdhd":
+                        p = c + (20 if buf[c] == 1 else 12)
+                        scale = struct.unpack(">I", buf[p:p + 4])[0]
+                    elif m == b"hdlr":
+                        sound = buf[c + 8:c + 12] == b"soun"
+        if sound and tid and scale:
+            return tid, scale, defaults.get(tid, 0)
+    return None
+
+
+def _fragment_ticks(buf, track):
+    """Сколько тиков звука в одном фрагменте (блок moof)."""
+    tid, _, default = track
+    ticks = 0
+    moof = next(_boxes(buf, 0, len(buf)))
+    for name, s, e in _boxes(buf, moof[1], moof[2]):
+        if name != b"traf":
+            continue
+        dur = default
+        for n, a, b in _boxes(buf, s, e):
+            flags = struct.unpack(">I", buf[a:a + 4])[0] & 0xFFFFFF
+            if n == b"tfhd":
+                if struct.unpack(">I", buf[a + 4:a + 8])[0] != tid:
+                    break
+                p = a + 8 + (8 if flags & 0x01 else 0) + (4 if flags & 0x02 else 0)
+                if flags & 0x08:
+                    dur = struct.unpack(">I", buf[p:p + 4])[0]
+            elif n == b"trun":
+                count = struct.unpack(">I", buf[a + 4:a + 8])[0]
+                if not flags & 0x100:
+                    ticks += count * dur
+                    continue
+                p = a + 8 + (4 if flags & 0x01 else 0) + (4 if flags & 0x04 else 0)
+                step = 4 * bin(flags & 0xF00).count("1")  # длина, размер, флаги, сдвиг: что из этого записано
+                for q in range(p, min(p + count * step, b - 3), step):
+                    ticks += struct.unpack(">I", buf[q:q + 4])[0]
+    return ticks
+
+
 def _mp4(f, info):
     f.seek(0, 2)
     total = f.tell()
     pos = 0
+    track, ticks = None, 0
     while pos + 8 <= total:
         f.seek(pos)
         h = f.read(16)
@@ -226,8 +307,16 @@ def _mp4(f, info):
             break
         if name == b"moov" and size < 64_000_000:
             f.seek(pos)
-            _mp4_items(f.read(size), 0, size, info)
-            break
+            buf = f.read(size)
+            _mp4_items(buf, 0, size, info)
+            track = _fragment_track(buf)
+            if not track:
+                break
+        elif name == b"moof" and track and size < 64_000_000:
+            # SoundCloud отдаёт AAC кусками, общей длины в заголовке нет: складываем длину кусков
+            f.seek(pos)
+            ticks += _fragment_ticks(f.read(size), track)
+            info["duration"] = max(info["duration"], ticks / track[1])
         pos += size
 
 
