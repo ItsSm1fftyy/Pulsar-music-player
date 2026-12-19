@@ -128,6 +128,8 @@ export function fmtTotal(sec) {
 }
 // число и слово в нужной форме: plural(5, 'трек', 'трека', 'треков') — на выбранном языке
 export { plural };
+// Форма слова рядом с fmtCount: после «3 тыс.» всегда «подписчиков», какой бы ни была последняя цифра
+export const pluralCount = (n, one, few, many) => plural(n >= 1000 ? 0 : n, one, few, many);
 export function fmtCount(n) {
   if (n >= 1e6) return (n / 1e6).toFixed(1).replace('.0', '') + T(' млн');
   if (n >= 1e3) return Math.round(n / 1e3) + T(' тыс.');

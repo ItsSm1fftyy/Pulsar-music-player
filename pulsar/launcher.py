@@ -183,7 +183,9 @@ def write_firefox_profile(profile):
 def _firefox(exe, url):
     profile = os.path.join(config.DATA, "firefox-profile")
     write_firefox_profile(profile)
-    args = [exe, "-profile", profile, "-no-remote", "-new-window", url]
+    # без -no-remote: иначе второй запуск при открытом плеере кончался окном «Firefox уже запущен».
+    # Обычный Firefox пользователя не затрагивается: запросы принимает только окно с этим же профилем.
+    args = [exe, "-profile", profile, "-new-window", url]
     if sys.platform == "win32":
         args.insert(1, "-wait-for-browser")  # иначе лаунчер Firefox сразу завершается, а браузер живёт отдельно
     return _spawn(args)

@@ -1,5 +1,5 @@
 // Окно настроек: разделы слева, поиск по всем настройкам, у каждой строки свой значок.
-import { get, post, putBlob } from './api.js';
+import { get, post, del } from './api.js';
 import { S } from './store.js';
 import * as theme from './theme.js';
 import * as audiofx from './audiofx.js';
@@ -156,7 +156,7 @@ function gallery() {
         img, w.kind === 'gif' ? h('span', { class: 'wp-badge' }, 'GIF') : null, on ? h('span', { class: 'wp-on', html: icon('check') }) : null,
         h('button', { class: 'wp-del', type: 'button', title: T('Удалить из галереи'), 'aria-label': T('Удалить'), html: icon('trash'), onclick: async () => {
           if (!(await confirmBox(T('Удалить обои?'), T('Картинка исчезнет из галереи. Это не отменить.'), T('Удалить'), true))) return;
-          await fetch('/api/wallpapers/' + w.id, { method: 'DELETE', headers: { 'X-Pulsar': '1' } });
+          await del('/api/wallpapers/' + w.id);
           if (w.id === C().bgPhoto) setCfg({ bgPhoto: '' }); if (w.id === C().bgGif) setCfg({ bgGif: '' });
           load(); toast(T('Обои удалены'));
         } }));

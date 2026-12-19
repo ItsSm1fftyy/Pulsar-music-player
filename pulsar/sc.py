@@ -3,6 +3,7 @@
 Работает так же, как веб-плеер: берёт публичный client_id со страницы сайта,
 ходит в api-v2 и скачивает mp3-поток. Если что-то сломается, ytdlp.py подстрахует.
 """
+import http.client
 import json
 import os
 import re
@@ -21,6 +22,10 @@ class SCError(Exception):
 
 class Cancelled(Exception):
     pass
+
+
+# всё, чем может закончиться обрыв связи: HTTPException (например, IncompleteRead) не входит в OSError
+NET_ERRORS = (urllib.error.URLError, http.client.HTTPException, OSError)
 
 
 _HEADERS = {
@@ -50,9 +55,10 @@ def _retry(fn, tries=3):
             last = e
             if e.code in (401, 403, 404, 400):
                 raise
-        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
+        except NET_ERRORS as e:
             last = e
-        time.sleep(0.6 * (i + 1))
+        if i + 1 < tries:
+            time.sleep(0.6 * (i + 1))
     raise SCError("Нет связи с SoundCloud: %s" % (last,))
 
 
@@ -66,13 +72,28 @@ def fetch_text(url, headers=None, limit=6_000_000):
 def fetch_bytes(url, limit=8_000_000):
     def go():
         with _open(url) as r:
-            return r.read(limit)
+            data = r.read(limit)
+            # read(limit) при обрыве молча отдаёт то, что успело прийти: сверяем с обещанным размером
+            if len(data) < min(limit, _length(r)):
+                raise ConnectionError("загрузка оборвалась")
+            return data
     return _retry(go)
+
+
+def _length(r):
+    """Размер ответа из заголовка или 0, если сервер его не сообщил."""
+    try:
+        return int(r.headers.get("Content-Length") or 0)
+    except ValueError:
+        return 0
 
 
 # ---------------------------------------------------------------- client_id
 def _discover_client_id():
-    html = fetch_text(config.SC_SITE + "/")
+    try:
+        html = fetch_text(config.SC_SITE + "/")
+    except urllib.error.HTTPError as e:
+        raise SCError("SoundCloud вернул ошибку %s" % e.code)
     srcs = re.findall(r'<script[^>]+src="([^"]+\.js[^"]*)"', html)
     for src in reversed(srcs):
         src = urllib.parse.urljoin(config.SC_SITE + "/", src)
@@ -214,14 +235,14 @@ def hydrate(items):
 
 
 def follow_short(url):
-    host = urllib.parse.urlparse(url).netloc.lower()
-    if host in ("on.soundcloud.com", "m.soundcloud.com", "soundcloud.app.goo.gl"):
+    if urllib.parse.urlparse(url).netloc.lower() in ("on.soundcloud.com", "soundcloud.app.goo.gl"):
         try:
             with _open(url) as r:
-                return r.geturl()
-        except (urllib.error.URLError, OSError):
+                url = r.geturl()
+        except NET_ERRORS:
             return url
-    return url
+    # ссылка из мобильной версии сайта: те же страницы, но API знает только основной адрес
+    return re.sub(r"(?i)^(https?://)m\.soundcloud\.com(?=[/?#]|$)", r"\1soundcloud.com", url)
 
 
 def _paged(path):
@@ -308,6 +329,8 @@ def cover_variants(cover_url):
 
 
 def _stream_url(tc, auth):
+    if not tc.get("url"):
+        raise SCError("Пустая ссылка на поток")
     d = api(tc["url"], track_authorization=auth or None)
     u = d.get("url")
     if not u:
@@ -344,14 +367,14 @@ def download(info, dest, header=b"", progress=None, cancelled=None):
             return
         except Cancelled:
             raise
-        except (SCError, urllib.error.URLError, OSError, ConnectionError, TimeoutError) as e:
+        except (SCError,) + NET_ERRORS as e:
             last = e
     raise SCError("Не удалось скачать поток: %s" % last)
 
 
 def _copy_progressive(url, out, progress, cancelled):
     with _open(url, timeout=30) as r:
-        total = int(r.headers.get("Content-Length") or 0)
+        total = _length(r)
         got = 0
         while True:
             if cancelled and cancelled():
@@ -363,8 +386,15 @@ def _copy_progressive(url, out, progress, cancelled):
             got += len(chunk)
             if progress and total:
                 progress(min(0.99, got / total))
-        if got < 1024:
-            raise SCError("Слишком короткий файл")
+        check_size(got, total)
+
+
+def check_size(got, total):
+    """Обрыв связи посреди файла выглядит как обычный конец: без этой проверки в библиотеку попадал трек без хвоста."""
+    if got < 1024:
+        raise SCError("Слишком короткий файл")
+    if got < total:
+        raise SCError("Загрузка оборвалась")
 
 
 def _copy_hls(url, out, progress, cancelled):

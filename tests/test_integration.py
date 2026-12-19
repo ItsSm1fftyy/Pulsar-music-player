@@ -187,10 +187,9 @@ ms.CTL["search_fail"] = False
 
 print("== свои треки")
 src = os.path.join(tmp, "fix", "Some Band - Local Song.mp3")
-import subprocess  # noqa: E402
-subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", fix["tone"], "-i", fix["big"], "-map", "0", "-map", "1", "-c", "copy",
-                "-id3v2_version", "3", "-metadata", "title=Local Song", "-metadata", "artist=Some Band", "-metadata", "album=Demo",
-                "-metadata:s:v", "title=Album cover", src], check=True)
+TONE = open(fix["tone"], "rb").read()
+with open(src, "wb") as f:
+    f.write(tags.build_id3("Local Song", "Some Band", "Demo", open(fix["big"], "rb").read()) + TONE[tags._id3_len(TONE[:10]):])
 with open(src, "rb") as f:
     s, d, _ = call("POST", "/api/upload?name=" + urllib.parse.quote("Some Band - Local Song.mp3"), raw=f.read())
 check("upload принят", s == 200 and d["track"]["title"] == "Local Song" and d["track"]["artist"] == "Some Band", d)
@@ -208,9 +207,10 @@ wait_jobs()
 
 folder = os.path.join(tmp, "scan")
 os.makedirs(os.path.join(folder, "sub"))
-subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", fix["tone"], "-metadata", "title=Flac One", "-metadata", "artist=FLAC Artist", os.path.join(folder, "one.flac")], check=True)
-subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", fix["tone"], "-c:a", "aac", "-metadata", "title=M4A Two", "-metadata", "artist=AAC Artist", os.path.join(folder, "sub", "two.m4a")], check=True)
-subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", fix["tone"], os.path.join(folder, "Plain Artist - Plain Name.mp3")], check=True)
+ms.make_flac(os.path.join(folder, "one.flac"), 6, "Flac One", "FLAC Artist")
+ms.make_m4a(os.path.join(folder, "sub", "two.m4a"), 6, "M4A Two", "AAC Artist")
+with open(os.path.join(folder, "Plain Artist - Plain Name.mp3"), "wb") as f:
+    f.write(TONE[tags._id3_len(TONE[:10]):])
 s, d, _ = call("POST", "/api/scan", {"path": folder})
 jobs = wait_jobs()
 st = state()

@@ -31,11 +31,11 @@ export function menu(x, y, items) {
 export function menuAt(btn, items) { const r = btn.getBoundingClientRect(); menu(r.left, r.bottom + 6, items); }
 
 // ---- модальные окна
-let modalEl = null;
-export function closeModal() { const root = $('#modal-root'); root.classList.remove('open'); root.textContent = ''; modalEl = null; }
+let detach = null;  // снять обработчики открытого окна
+export function closeModal() { const root = $('#modal-root'); root.classList.remove('open'); root.textContent = ''; if (detach) detach(); detach = null; }
 export function modal({ title, body, actions = [], wide = false, onClose }) {
   const root = $('#modal-root');
-  root.textContent = '';
+  closeModal();  // окно поверх окна: у прежнего остались бы обработчики Esc и нажатия мимо
   const m = h('div', { class: 'modal' + (wide ? ' wide' : ''), role: 'dialog', 'aria-modal': 'true' }, h('h2', {}, title), h('div', { class: 'body' }, body));
   const foot = h('div', { class: 'foot' });
   const btns = {};
@@ -49,12 +49,13 @@ export function modal({ title, body, actions = [], wide = false, onClose }) {
   if (actions.length) m.append(foot);
   root.append(m);
   root.classList.add('open');
-  modalEl = m;
-  const close = () => { document.removeEventListener('keydown', onKey, true); root.removeEventListener('mousedown', onBg); closeModal(); onClose && onClose(); };
+  // действие могло открыть следующее окно: тогда закрывать уже нечего
+  const close = () => { if (m.isConnected) closeModal(); onClose && onClose(); };
   const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
   const onBg = (e) => { if (e.target === root) close(); };
   document.addEventListener('keydown', onKey, true);
   root.addEventListener('mousedown', onBg);
+  detach = () => { document.removeEventListener('keydown', onKey, true); root.removeEventListener('mousedown', onBg); };
   const first = m.querySelector('input,textarea');
   if (first) setTimeout(() => first.focus(), 60);
   return { close, el: m, btns };

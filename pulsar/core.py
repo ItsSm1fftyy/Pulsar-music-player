@@ -4,7 +4,6 @@ import re
 import shutil
 import threading
 import time
-import urllib.error
 
 from . import discover, config, i18n, lyrics, sc, tags, ytdlp
 
@@ -19,10 +18,30 @@ def unique_path(folder, filename):
     base, ext = os.path.splitext(filename)
     p = os.path.join(folder, filename)
     n = 2
-    while os.path.exists(p):
+    # .part — сюда прямо сейчас пишет другая загрузка. Смотрим его первым: готовый файл появляется переименованием .part
+    while os.path.exists(p + ".part") or os.path.exists(p):
         p = os.path.join(folder, "%s (%d)%s" % (base, n, ext))
         n += 1
     return p
+
+
+def move_into(part, dest):
+    """Готовый файл получает своё имя. Возвращает путь, который получился: на Windows файл с этим именем может
+    сейчас играть (тогда кладём рядом), а сам .part на мгновение занимает антивирус (тогда пробуем ещё раз)."""
+    for wait in (0, 0.1, 0.3, 0.6, None):
+        try:
+            os.replace(part, dest)
+            return dest
+        except PermissionError:
+            if wait is None:
+                raise
+            if os.path.exists(dest):
+                base, ext = os.path.splitext(os.path.basename(dest))
+                n = 2
+                while os.path.exists(dest):
+                    dest = os.path.join(os.path.dirname(dest), "%s (%d)%s" % (base, n, ext))
+                    n += 1
+            time.sleep(wait)
 
 
 class Library:
@@ -55,7 +74,13 @@ class Library:
 
     # ---------------------------------------------------------- локальные файлы
     def import_file(self, path, managed=True):
-        rel = os.path.relpath(path, config.MUSIC) if managed else os.path.abspath(path)
+        full, home = os.path.abspath(path), os.path.abspath(config.MUSIC)
+        # в сканируемой папке может лежать и сама музыка плеера: такие файлы записаны относительно неё,
+        # с полным путём они добавились бы второй раз
+        if managed or os.path.normcase(full).startswith(os.path.normcase(home) + os.sep):
+            rel = os.path.relpath(full, home)
+        else:
+            rel = full
         dupe = self.db.find_dupe(file=rel)
         if dupe:
             return dupe, False
@@ -83,7 +108,9 @@ class Library:
         if not os.path.isdir(folder):
             raise ValueError("Папка не найдена: %s" % folder)
         files = []
-        for root, _dirs, names in os.walk(folder):
+        own = {os.path.normcase(os.path.abspath(p)) for p in (config.PREVIEW, config.TMP)}  # кэш прослушанного — не музыка
+        for root, dirs, names in os.walk(folder):
+            dirs[:] = sorted(d for d in dirs if os.path.normcase(os.path.abspath(os.path.join(root, d))) not in own)
             for n in sorted(names):
                 if os.path.splitext(n)[1].lower() in config.AUDIO_EXT:
                     files.append(os.path.join(root, n))
@@ -299,9 +326,9 @@ class Library:
                 cover_big = sc.fetch_bytes(big)
                 try:
                     cover_small = sc.fetch_bytes(small)
-                except (urllib.error.URLError, OSError):
+                except (sc.SCError,) + sc.NET_ERRORS:
                     cover_small = cover_big
-        except (urllib.error.URLError, OSError, ValueError):
+        except (sc.SCError, ValueError) + sc.NET_ERRORS:  # без обложки трек всё равно скачиваем
             cover_big = cover_small = None
 
         title, artist = info["title"], info.get("artist") or ""
@@ -323,8 +350,14 @@ class Library:
             dest = unique_path(config.MUSIC, "%s [%s].%s" % (stem, tag, kind))
             part = dest + ".part"
             with open(part, "wb") as out:
-                discover.take_preview(info.get("sc_id"), out)
-            job.stage = "Из прослушанного"
+                ok = discover.take_preview(info.get("sc_id"), out)
+            if ok:
+                job.stage = "Из прослушанного"
+            else:  # кэш успели почистить: качаем как обычно
+                self._rm(part)
+                kind = None
+                dest = os.path.join(config.MUSIC, "%s [%s].mp3" % (stem, tag))
+                part = dest + ".part"
         try:
             if kind and kind != "mp3":
                 pass  # уже скопирован выше
@@ -341,7 +374,7 @@ class Library:
         except sc.Cancelled:
             self._rm(part)
             raise
-        except (sc.SCError, urllib.error.URLError, OSError) as e:
+        except (sc.SCError,) + sc.NET_ERRORS as e:
             self._rm(part)
             if not ytdlp.available() or not info.get("url"):
                 raise sc.SCError("%s. %s" % (e, ytdlp.HINT))
@@ -361,7 +394,7 @@ class Library:
             finally:
                 shutil.rmtree(work, ignore_errors=True)
         if not used_fallback:
-            os.replace(part, dest)
+            dest = move_into(part, dest)
 
         dur = info.get("duration") or 0
         if not dur or info.get("policy") == "SNIP":
@@ -389,7 +422,7 @@ class Library:
                 try:
                     data = sc.fetch_bytes(info["cover_url"])
                     self.write_cover(tid, data, None)
-                except (urllib.error.URLError, OSError):
+                except (sc.SCError, ValueError) + sc.NET_ERRORS:
                     pass
         if playlist_id is not None:
             self.db.playlist_add(playlist_id, tid, pos)

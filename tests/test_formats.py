@@ -1,6 +1,6 @@
 """Файлы, где за mp3-тегом спрятан AAC (так их сохраняли старые версии, когда SoundCloud не давал mp3):
 сервер их находит и чинит, плеер после ошибки сам восстанавливается и играет."""
-import json, os, subprocess, sys, tempfile, threading, time, urllib.request
+import json, os, sys, tempfile, threading, time, urllib.request
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path.insert(0, ROOT); sys.path.insert(0, os.path.join(ROOT, "tests"))
 tmp = tempfile.mkdtemp(prefix="pulsar-fmt-")
 import mock_services as ms
@@ -15,7 +15,7 @@ def ok(name, cond, extra=""):
     if not cond: FAILS.append(name)
 
 AAC = os.path.join(tmp, "a.m4a")
-subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=8", "-c:a", "aac", "-b:a", "96k", AAC], check=True)
+ms.make_aac(AAC)
 DISGUISED = tags.build_id3("Tonight Tonight (Slowed)", "Тест", "", None) + open(AAC, "rb").read()
 
 srv = app.create_server(0); URL = "http://127.0.0.1:%d" % srv.server_address[1]
@@ -82,7 +82,12 @@ ok("файл скачан заново в ту же запись", os.path.isfil
 
 print("Плеер сам восстанавливается")
 t3 = upload("third.mp3")
-from playwright.sync_api import sync_playwright
+try:
+    from playwright.sync_api import sync_playwright
+except ImportError:
+    print("  пропущено: нет playwright")
+    print("ФОРМАТЫ ОК (без проверки в браузере)" if not FAILS else "ПРОБЛЕМЫ: %s" % FAILS)
+    sys.exit(1 if FAILS else 0)
 with sync_playwright() as pw:
     br = pw.chromium.launch(args=["--autoplay-policy=no-user-gesture-required"]); pg = br.new_page(); pg.goto(URL); pg.wait_for_timeout(1500)
     pg.evaluate("(id) => import('/static/js/player.js').then(m => m.play(id, [id]))", t3["id"])

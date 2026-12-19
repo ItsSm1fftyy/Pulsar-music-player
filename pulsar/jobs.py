@@ -42,6 +42,7 @@ class Jobs:
         self.queue = collections.deque()
         self.items = collections.OrderedDict()
         self.nworkers = 0
+        self.idle = 0               # сколько потоков сейчас ждут работу
         self.next_id = 1
 
     def add(self, kind, title, fn, **meta):
@@ -51,11 +52,31 @@ class Jobs:
             self.items[job.id] = job
             self.queue.append(job)
             self._trim()
-            while self.nworkers < max(1, min(self.limit_fn(), len(self.queue))):
-                self.nworkers += 1
-                threading.Thread(target=self._worker, daemon=True).start()
+            self._spawn()
             self.cv.notify()
             return job
+
+    def _limit(self):
+        return max(1, self.limit_fn())
+
+    def _spawn(self):
+        """Новый поток нужен, когда ждущих меньше, чем задач в очереди: занятые потоки в счёт не идут."""
+        while self.nworkers < self._limit() and self.idle < len(self.queue):
+            self.nworkers += 1
+            self.idle += 1
+            threading.Thread(target=self._worker, daemon=True).start()
+
+    def retune(self):
+        """Настройка «одновременных загрузок» изменилась: лишние потоки уходят сами, недостающие запускаем сейчас."""
+        with self.cv:
+            self._spawn()
+            self.cv.notify_all()
+
+    def find(self, kind, track):
+        """Незаконченная задача этого вида для трека или None."""
+        with self.cv:
+            return next((j for j in self.items.values() if j.kind == kind and j.meta.get("track") == track
+                         and j.state in ("queued", "running")), None)
 
     def _trim(self):
         done = [j for j in self.items.values() if j.state in ("done", "error", "cancelled")]
@@ -63,39 +84,48 @@ class Jobs:
             self.items.pop(j.id, None)
 
     def _next(self):
+        """Следующая задача. Поток уже посчитан ждущим. None — работы нет или потоков больше, чем разрешено."""
         with self.cv:
-            end = time.time() + 4
-            while not self.queue:
-                left = end - time.time()
-                if left <= 0:
+            end = time.monotonic() + 4
+            while True:
+                left = end - time.monotonic()
+                if self.nworkers > self._limit() or (not self.queue and left <= 0):
                     self.nworkers -= 1
+                    self.idle -= 1
+                    self.cv.notify()  # сигнал о новой задаче мог достаться этому потоку
                     return None
+                if self.queue:
+                    self.idle -= 1
+                    return self.queue.popleft()
                 self.cv.wait(left)
-            if self.nworkers > max(1, self.limit_fn()) and len(self.queue) == 0:
-                self.nworkers -= 1
-                return None
-            return self.queue.popleft()
 
     def _worker(self):
         while True:
             job = self._next()
             if job is None:
                 return
-            if job.cancelled():
-                job.state = "cancelled"
-                continue
-            job.state = "running"
             try:
-                job.result = job.fn(job)
-                job.state = "cancelled" if job.cancelled() else "done"
-                job.progress = 1.0
-            except Cancelled:
-                job.state = "cancelled"
-            except Exception as e:  # noqa: BLE001 — задача не должна ронять поток
-                job.state = "error"
-                job.error = str(e) or type(e).__name__
-                if not isinstance(e, (OSError, ValueError)) and type(e).__name__ not in ("SCError", "LyricsError"):
-                    traceback.print_exc()
+                self._run(job)
+            finally:
+                with self.cv:
+                    self.idle += 1
+
+    def _run(self, job):
+        if job.cancelled():
+            job.state = "cancelled"
+            return
+        job.state = "running"
+        try:
+            job.result = job.fn(job)
+            job.state = "cancelled" if job.cancelled() else "done"
+            job.progress = 1.0
+        except Cancelled:
+            job.state = "cancelled"
+        except Exception as e:  # noqa: BLE001 — задача не должна ронять поток
+            job.state = "error"
+            job.error = str(e) or type(e).__name__
+            if not isinstance(e, (OSError, ValueError)) and type(e).__name__ not in ("SCError", "LyricsError"):
+                traceback.print_exc()
 
     def cancel(self, jid=None):
         with self.cv:

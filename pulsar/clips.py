@@ -51,7 +51,7 @@ def query(tr):
 
 
 def remove(tid, mark_none=False):
-    for p in glob.glob(_base(tid) + ".*"):
+    for p in glob.glob(glob.escape(_base(tid)) + ".*"):
         try:
             os.remove(p)
         except OSError:
@@ -80,7 +80,7 @@ def find(job, tr, quality="480", next_one=False):
     try:
         out = ytdlp._run(["-f", fmt, "--no-playlist", "--playlist-items", str(index), "--max-filesize", "120M",
                           "--match-filter", "duration < 1200", "-o", os.path.join(work, "clip.%(ext)s"),
-                          "-j", "--no-simulate", "ytsearch%d:%s" % (TRIES, query(tr))],
+                          "-j", "--no-simulate", "--", "ytsearch%d:%s" % (TRIES, query(tr))],
                          timeout=900, cancelled=job.cancelled)
         meta = {}
         for line in out.splitlines():
@@ -90,7 +90,7 @@ def find(job, tr, quality="480", next_one=False):
                     meta = json.loads(line)
                 except ValueError:
                     pass
-        files = [f for f in glob.glob(os.path.join(work, "clip.*")) if f.rsplit(".", 1)[1] in ("mp4", "webm")]
+        files = [f for f in glob.glob(os.path.join(glob.escape(work), "clip.*")) if f.rsplit(".", 1)[1] in ("mp4", "webm")]
         if not files:
             remove(tid, mark_none=True)
             job.stage = "Клип не найден"

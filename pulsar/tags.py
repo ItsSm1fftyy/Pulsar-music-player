@@ -41,10 +41,17 @@ def _image(b):
     return b[min(cands):] if cands else None
 
 
+def _unsync(b):
+    """Обратное преобразование «unsynchronisation»: после каждого FF в тег вставлен лишний ноль."""
+    return b.replace(b"\xff\x00", b"\xff")
+
+
 def _id3(f, info):
     h = f.read(10)
     ver, flags, size = h[3], h[5], _syncsafe(h[6:10])
     data = f.read(size)
+    if flags & 0x80 and ver < 4:  # в 2.2 и 2.3 так закодирован весь тег: без этого обложка читалась битой
+        data = _unsync(data)
     pos = 0
     if flags & 0x40 and ver >= 3 and len(data) >= 4:
         pos = _syncsafe(data[0:4]) if ver == 4 else int.from_bytes(data[0:4], "big") + 4
@@ -59,6 +66,12 @@ def _id3(f, info):
         if not fid.strip("\x00") or fsz <= 0:
             break
         body = data[pos + hdr:pos + hdr + fsz]
+        if ver == 4:  # в 2.4 — каждый кадр отдельно, у кадра может быть ещё и поле с длиной
+            ff = data[pos + 9]
+            if ff & 0x01:
+                body = body[4:]
+            if ff & 0x02:
+                body = _unsync(body)
         pos += hdr + fsz
         if fid in ("TIT2", "TT2") and not info["title"]:
             info["title"] = _text(body)

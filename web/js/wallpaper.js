@@ -10,7 +10,7 @@ const BUCKETS = 8;
 
 let cv = null, g = null, W = 0, H = 0, dpr = 1;
 let kind = '', dens = '', n = 0;
-let base = null, bin = null, phase = null, ox = null, oy = null, sx = null, sy = null, ss = null, sa = null, sd = null;
+let base = null, bin = null, phase = null, ox = null, oy = null, sx = null, sy = null, ss = null, sd = null;
 let order = null, counts = new Int32Array(BUCKETS);
 let running = false, last = 0, t0 = performance.now(), rot = 0, raf = 0, settled = false;
 let mx = -1e5, my = -1e5, mouseAt = 0;
@@ -95,7 +95,7 @@ function build() {
     phase[i] = Math.random() * Math.PI * 2;
   }
   ox = new Float32Array(n); oy = new Float32Array(n);
-  sx = new Float32Array(n); sy = new Float32Array(n); ss = new Float32Array(n); sa = new Float32Array(n); sd = new Float32Array(n);
+  sx = new Float32Array(n); sy = new Float32Array(n); ss = new Float32Array(n); sd = new Float32Array(n);
   order = new Int32Array(n * BUCKETS);
 }
 

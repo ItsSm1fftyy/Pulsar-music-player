@@ -8,7 +8,6 @@ import random
 import shutil
 import threading
 import time
-import urllib.error
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
@@ -111,10 +110,17 @@ class Previews:
             files = [os.path.join(config.PREVIEW, f) for f in os.listdir(config.PREVIEW) if f.endswith(".mp3")]
         except OSError:
             return
-        files.sort(key=lambda p: os.path.getmtime(p), reverse=True)
+        rows = []
+        for p in files:
+            try:
+                st = os.stat(p)
+            except OSError:
+                continue  # файл только что удалила другая загрузка
+            rows.append((st.st_mtime, st.st_size, p))
+        rows.sort(reverse=True)
         total = 0
-        for i, p in enumerate(files):
-            total += os.path.getsize(p)
+        for i, (_, size, p) in enumerate(rows):
+            total += size
             if i >= KEEP_FILES or total > KEEP_BYTES:
                 for x in (p, p + ".done"):
                     try:
@@ -134,7 +140,10 @@ def stream(h, sc_id):
     def whole():
         return h.send_file(p, config.MIME.get("." + PREVIEWS.kind(sc_id), "audio/mpeg"), "no-store")
     if PREVIEWS.ready(sc_id):
-        os.utime(p)
+        try:
+            os.utime(p)
+        except OSError:
+            pass
         return whole()
     st = PREVIEWS.start(sc_id)
     if st is None:
@@ -233,7 +242,7 @@ def _fetch(info, dest, st):
             if tc["protocol"] == "progressive":
                 got = 0
                 with sc._open(url, timeout=30) as r, open(dest, "wb") as out:
-                    st.total = int(r.headers.get("Content-Length") or 0)
+                    total = st.total = sc._length(r)
                     read = getattr(r, "read1", r.read)  # read1 отдаёт то, что уже пришло, а не ждёт полные 64 КБ
                     while True:
                         chunk = read(65536)
@@ -243,8 +252,7 @@ def _fetch(info, dest, st):
                             got += len(chunk)
                             continue
                         break
-                if got < 1024:
-                    raise sc.SCError("Слишком короткий файл")
+                sc.check_size(got, total)
                 st.total = got
             else:
                 pl = sc.fetch_text(url)
@@ -260,7 +268,7 @@ def _fetch(info, dest, st):
                     out.write(data)
                 st.total = len(data)
             return
-        except (sc.SCError, urllib.error.URLError, OSError, ConnectionError, TimeoutError) as e:
+        except (sc.SCError,) + sc.NET_ERRORS as e:
             st.total = 0
             last = e
     raise sc.SCError("Не удалось загрузить поток: %s" % last)

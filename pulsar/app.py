@@ -45,7 +45,7 @@ class Pulsar:
         config.ensure_dirs()
         self.settings = config.Settings()
         self.db = dbmod.DB(config.DB_PATH)
-        self.jobs = jobsmod.Jobs(lambda: max(1, min(4, int(self.settings.get("concurrency", 2) or 2))))
+        self.jobs = jobsmod.Jobs(self.concurrency)
         self.lib = core.Library(self.db, self.settings, self.jobs)
         self.lib.cleanup_leftovers()
         migrate_backgrounds()
@@ -55,6 +55,13 @@ class Pulsar:
 
     def rev(self):
         return self.db.rev
+
+    def concurrency(self):
+        """Сколько загрузок идёт одновременно (настройка, от 1 до 4)."""
+        try:
+            return max(1, min(4, int(self.settings.get("concurrency", 2) or 2)))
+        except (TypeError, ValueError):
+            return 2
 
 
 APP = None
@@ -79,8 +86,12 @@ def rss_mb():
                             ("PeakPagefileUsage", ctypes.c_size_t)]
             pmc = PMC()
             pmc.cb = ctypes.sizeof(PMC)
-            h = ctypes.windll.kernel32.GetCurrentProcess()
-            ctypes.windll.psapi.GetProcessMemoryInfo(h, ctypes.byref(pmc), pmc.cb)
+            # без типов ctypes обрезает дескриптор до 32 бит, и память всегда показывалась как 0
+            kernel = ctypes.WinDLL("kernel32")
+            kernel.GetCurrentProcess.restype = wintypes.HANDLE
+            info = ctypes.WinDLL("psapi").GetProcessMemoryInfo
+            info.argtypes = [wintypes.HANDLE, ctypes.POINTER(PMC), wintypes.DWORD]
+            info(kernel.GetCurrentProcess(), ctypes.byref(pmc), pmc.cb)
             return pmc.WorkingSetSize / 1048576
         out = subprocess.run(["ps", "-o", "rss=", "-p", str(os.getpid())], capture_output=True, text=True)
         return int(out.stdout.strip()) / 1024
@@ -133,7 +144,11 @@ class Handler(BaseHTTPRequestHandler):
     def dispatch(self, method, head=False):
         self.head = head
         i18n.set_lang(self.headers.get("X-Pulsar-Lang"))  # язык окна: на нём ошибки и подписи загрузок
-        self.body_left = int(self.headers.get("Content-Length") or 0)
+        try:
+            self.body_left = max(0, int(self.headers.get("Content-Length") or 0))
+        except ValueError:
+            self.body_left = 0
+            self.close_connection = True  # где кончается этот запрос, неизвестно: соединение дальше не используем
         try:
             if not self.guard(method):
                 return
@@ -177,7 +192,26 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError("Неверный JSON")
         return d if isinstance(d, dict) else {}
 
+    def drain(self, limit=400_000_000):
+        """Дочитать тело запроса, который не понадобился. Если ответить и закрыть соединение раньше, Windows рвёт его,
+        и вместо «формат не поддерживается» окно видит «сервер не отвечает»."""
+        if self.body_left > limit:
+            return
+        self.connection.settimeout(10)
+        try:
+            while self.body_left > 0:
+                chunk = self.rfile.read(min(65536, self.body_left))
+                if not chunk:
+                    break
+                self.body_left -= len(chunk)
+        except OSError:
+            pass
+        finally:
+            self.connection.settimeout(None)
+
     def send_bytes(self, code, body, ctype, extra=None):
+        if self.body_left:
+            self.drain()
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
@@ -308,6 +342,7 @@ def status(h):
 @route("POST", r"/api/settings")
 def settings_save(h):
     APP.settings.replace(h.json_body())
+    APP.jobs.retune()  # могла измениться настройка «одновременных загрузок»
     h.json({"ok": True})
 
 
@@ -399,15 +434,16 @@ def history_add(h):
     try:
         secs = max(0.0, min(6 * 3600.0, float(d.get("secs") or 0)))
         dur = max(0.0, float(d.get("dur") or 0))
-        ts = int(d.get("ts") or time.time())
-    except (TypeError, ValueError):
+        now = int(time.time())
+        ts = max(0, min(now, int(d.get("ts") or now)))
+    except (TypeError, ValueError, OverflowError):
         raise ApiError("Неверные данные")
     if secs < 5:
         h.json({"ok": False})
         return
     tid = d.get("tid")
     tid = int(tid) if isinstance(tid, (int, float)) and APP.db.track(int(tid)) else None
-    APP.db.add_history(ts=min(ts, int(time.time())), tid=tid, sc_id=str(d.get("sc_id") or "")[:40] or None,
+    APP.db.add_history(ts=ts, tid=tid, sc_id=str(d.get("sc_id") or "")[:40] or None,
                        title=str(d.get("title") or "")[:300], artist=str(d.get("artist") or "")[:200],
                        cover=str(d.get("cover") or "")[:500], secs=round(secs, 1), dur=round(dur, 1), ctx=str(d.get("ctx") or "")[:40])
     h.json({"ok": True})
@@ -505,8 +541,10 @@ def _wp_items():
             out.append({"id": stem, "kind": stem.split("-")[0], "ext": ext, "size": os.path.getsize(full), "ts": int(os.path.getmtime(full)),
                         "thumb": os.path.isfile(os.path.join(_wp_dir(), "thumbs", stem + ".jpg"))})
     def when(x):  # время загрузки зашито в номер (миллисекунды), у перенесённых из старых версий его нет
-        tail = x["id"].split("-", 1)[1]
-        return int(tail[:-4], 16) if tail != "legacy" and len(tail) > 4 else x["ts"] * 1000
+        try:
+            return int(x["id"].split("-", 1)[1][:-4], 16)
+        except ValueError:  # legacy или файл, который положили в папку руками
+            return x["ts"] * 1000
     out.sort(key=when, reverse=True)
     return out
 
@@ -600,6 +638,9 @@ def wp_thumb_put(h, wid):
     h.json({"ok": True})
 
 
+_UPLOAD_LOCK = threading.Lock()
+
+
 @route("POST", r"/api/upload")
 def upload(h):
     name = os.path.basename(urllib.parse.unquote(h.q.get("name", "track.mp3")))
@@ -609,8 +650,10 @@ def upload(h):
     n = h.body_left
     if n <= 0:
         raise ApiError("Пустой файл")
-    dest = core.unique_path(config.MUSIC, core.sanitize(os.path.splitext(name)[0], 140) + ext)
-    part = dest + ".part"
+    with _UPLOAD_LOCK:  # два файла с одним именем загружаются сразу: имя занимаем до начала записи
+        dest = core.unique_path(config.MUSIC, core.sanitize(os.path.splitext(name)[0], 140) + ext)
+        part = dest + ".part"
+        open(part, "wb").close()
     try:
         with open(part, "wb") as out:
             left = n
@@ -621,7 +664,7 @@ def upload(h):
                 out.write(chunk)
                 left -= len(chunk)
         h.body_left = 0
-        os.replace(part, dest)
+        dest = core.move_into(part, dest)
     except BaseException:
         try:
             os.remove(part)
@@ -920,8 +963,7 @@ def clip_info(h, tid):
     _track_or_404(tid)
     d = clips.info(tid)
     d["ytdlp"] = ytdlp.available()
-    busy = [j for j in APP.jobs.items.values() if j.kind == "clip" and j.meta.get("track") == int(tid) and j.state in ("queued", "running")]
-    if busy:
+    if APP.jobs.find("clip", int(tid)):
         d["state"] = "busy"
     h.json(d)
 
@@ -940,9 +982,9 @@ def clip_find(h, tid):
     d = h.json_body()
     if not ytdlp.available():
         raise ApiError("Для клипов нужен yt-dlp. Его можно установить в «Настройки → Сейчас играет»", 409)
-    for j in APP.jobs.items.values():
-        if j.kind == "clip" and j.meta.get("track") == tr["id"] and j.state in ("queued", "running"):
-            return h.json({"job": j.id})
+    busy = APP.jobs.find("clip", tr["id"])
+    if busy:
+        return h.json({"job": busy.id})
     q = str(d.get("quality") or APP.settings.get("clipQuality") or "480")
     nxt = bool(d.get("next"))
     job = APP.jobs.add("clip", "Клип: %s" % tr["title"], lambda job: clips.find(job, tr, q, nxt), track=tr["id"])
@@ -1044,14 +1086,25 @@ def pl_order(h, pid):
 # ================================================================ запуск
 class Server(ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = True
+    # на Windows этот флаг разрешает двум программам занять один порт; сразу после выхода он там и так свободен
+    allow_reuse_address = sys.platform != "win32"
     request_queue_size = 16
+
+    def handle_error(self, request, client_address):
+        # окно закрыли или перезагрузили: браузер сам рвёт соединения, это не ошибка и журнал ею засорять незачем
+        if not isinstance(sys.exc_info()[1], ConnectionError):
+            super().handle_error(request, client_address)
 
 
 def create_server(port):
     global APP
     threading.stack_size(2 * 1024 * 1024)  # потоки обработчиков легче по памяти
     APP = Pulsar()
-    srv = Server(("127.0.0.1", port), Handler)
+    try:
+        srv = Server(("127.0.0.1", port), Handler)
+    except OSError:  # порт занят или зарезервирован системой: берём любой свободный
+        if not port:
+            raise
+        srv = Server(("127.0.0.1", 0), Handler)
     APP.port = srv.server_address[1]
     return srv
