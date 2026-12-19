@@ -136,7 +136,10 @@ export async function showArtist(id) {
   const u = d.user, top = d.tracks;
   const cache = new Map();
   const tab = (name) => {
-    if (!cache.has(name)) cache.set(name, get(`/api/sc/user/${encodeURIComponent(id)}/${name}`).catch((e) => ({ tracks: [], sets: [], users: [], error: e.message })));
+    if (!cache.has(name)) {
+      cache.set(name, get(`/api/sc/user/${encodeURIComponent(id)}/${name}`).catch((e) => ({ tracks: [], sets: [], users: [], error: e.message }))
+        .then((r) => { if (r.error) cache.delete(name); return r; }));  // неудачу не запоминаем: вкладку можно открыть ещё раз
+    }
     return cache.get(name);
   };
 

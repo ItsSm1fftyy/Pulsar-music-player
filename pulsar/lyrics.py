@@ -5,6 +5,7 @@
 и длительность записи не слишком отличается от трека. Всё остальное можно выбрать вручную через candidates().
 """
 import difflib
+import http.client
 import time
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -139,7 +140,7 @@ def _get0(path, params=None):
         if e.code in (400, 404):
             return None
         raise LyricsError("LRCLIB ответил ошибкой %s" % e.code)
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
+    except (urllib.error.URLError, http.client.HTTPException, OSError) as e:
         raise LyricsError("Нет связи с LRCLIB: %s" % getattr(e, "reason", e))
     except ValueError:
         return None
@@ -483,7 +484,7 @@ def _get_any0(url, headers, timeout=7):
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read().decode("utf-8", "replace"))
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
         return None
 
 
@@ -496,7 +497,7 @@ def ne_search(q, limit=8):
         if not isinstance(s, dict) or not s.get("id"):
             continue
         out.append({"id": "ne:%d" % int(s["id"]), "trackName": s.get("name") or "",
-                    "artistName": ", ".join(a.get("name", "") for a in (s.get("artists") or []) if isinstance(a, dict)),
+                    "artistName": ", ".join(a.get("name") or "" for a in (s.get("artists") or []) if isinstance(a, dict)),
                     "albumName": ((s.get("album") or {}).get("name") or "") if isinstance(s.get("album"), dict) else "",
                     "duration": float(s.get("duration") or 0) / 1000, "source": "NetEase"})
     return out

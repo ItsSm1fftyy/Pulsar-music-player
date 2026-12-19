@@ -38,6 +38,7 @@ launcher.webbrowser.open = lambda url: opened.append(url)
 
 
 def setup_linux(*names):
+    sys.platform = "linux"  # поиск по PATH есть только на Linux: на Windows и macOS проверяем его с подменённой платформой
     d = os.path.join(tmp, "bin-%d" % len(os.listdir(tmp)))
     make_bin(d, *names)
     os.environ["PATH"] = d
@@ -74,7 +75,7 @@ make_bin(os.path.dirname(fake_ff), "firefox")
 os.environ["PULSAR_BROWSER"] = fake_ff
 ok("путь к Firefox определяется как Firefox", launcher.choose("auto") == ("firefox", fake_ff), launcher.choose("auto"))
 os.environ["PULSAR_BROWSER"] = "google-chrome"
-ok("имя в PATH тоже работает", launcher.choose("firefox")[0] == "chromium" and launcher.choose("firefox")[1].endswith("google-chrome"))
+ok("имя в PATH тоже работает", launcher.choose("firefox")[0] == "chromium" and launcher.choose("firefox")[1].lower().endswith("google-chrome"))
 os.environ["PULSAR_BROWSER"] = "/нет/такого/файла"
 ok("несуществующий путь игнорируется", launcher.choose("auto")[0] == "chrome")
 del os.environ["PULSAR_BROWSER"]
@@ -83,7 +84,7 @@ print("Параметры запуска")
 setup_linux("google-chrome", "firefox", "microsoft-edge")
 proc = launcher.open_window("http://127.0.0.1:47600/", "auto")
 a = calls[-1]
-ok("Chrome: запускается", proc == "proc" and a[0].endswith("google-chrome"), a[:1])
+ok("Chrome: запускается", proc == "proc" and a[0].lower().endswith("google-chrome"), a[:1])
 ok("Chrome: режим --app с адресом", "--app=http://127.0.0.1:47600/" in a)
 ok("Chrome: свой профиль внутри data", any(x.startswith("--user-data-dir=") and config.DATA in x and x.endswith("browser-chrome") for x in a), a)
 ok("Chrome: без --no-sandbox по умолчанию", "--no-sandbox" not in a)
@@ -99,7 +100,7 @@ launcher.open_window("http://127.0.0.1:47600/", "firefox")
 a = calls[-1]
 prof = os.path.join(config.DATA, "firefox-profile")
 ok("Firefox: отдельный профиль", a[1:3] == ["-profile", prof], a)
-ok("Firefox: -no-remote, чтобы не цеплять обычный Firefox", "-no-remote" in a)
+ok("Firefox: без -no-remote, иначе второй запуск при открытом окне показывает «Firefox уже запущен»", "-no-remote" not in a)
 ok("Firefox: адрес в новом окне", a[-2:] == ["-new-window", "http://127.0.0.1:47600/"], a)
 uj = open(os.path.join(prof, "user.js"), encoding="utf-8").read()
 ok("user.js: включён userChrome", 'user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);' in uj)

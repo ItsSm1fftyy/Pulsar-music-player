@@ -2,15 +2,16 @@
 import { t as T, LANG } from './i18n.js';
 // язык уходит серверу с каждым запросом: на нём приходят ошибки и названия загрузок
 const HDR = { 'X-Pulsar': '1', 'X-Pulsar-Lang': LANG };
+const fail = (text) => Object.assign(new Error(text), { api: true });  // пометка: текст можно показать человеку (см. app.js)
 
 export async function api(method, path, body) {
   const opt = { method, headers: { ...HDR } };
   if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
   let r;
-  try { r = await fetch(path, opt); } catch (e) { throw new Error(T('Сервер плеера не отвечает. Запущена ли программа?')); }
+  try { r = await fetch(path, opt); } catch (e) { throw fail(T('Сервер плеера не отвечает. Запущена ли программа?')); }
   let data = null;
   try { data = await r.json(); } catch (e) { /* пустой ответ */ }
-  if (!r.ok) throw new Error((data && data.error) || T('Ошибка {n}', { n: r.status }));
+  if (!r.ok) throw fail((data && data.error) || T('Ошибка {n}', { n: r.status }));
   return data;
 }
 export const get = (p) => api('GET', p);
@@ -27,9 +28,9 @@ export function upload(file, onProgress) {
     x.upload.onprogress = (e) => e.lengthComputable && onProgress && onProgress(e.loaded / e.total);
     x.onload = () => {
       let d = null; try { d = JSON.parse(x.responseText); } catch (e) { /* */ }
-      x.status < 300 ? resolve(d) : reject(new Error((d && d.error) || T('Ошибка {n}', { n: x.status })));
+      x.status < 300 ? resolve(d) : reject(fail((d && d.error) || T('Ошибка {n}', { n: x.status })));
     };
-    x.onerror = () => reject(new Error(T('Сервер плеера не отвечает')));
+    x.onerror = () => reject(fail(T('Сервер плеера не отвечает')));
     x.send(file);
   });
 }

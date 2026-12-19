@@ -3,7 +3,6 @@ import { glide } from './glide.js';
 import { get, post, del, patch } from './api.js';
 import { S, refresh, updateTrack, artistOf } from './store.js';
 import * as player from './player.js';
-import { audio } from './player.js';
 import { $, h, icon, fmtTime, fmtTotal, fmtCount, plural, bus, toast, initials, hashColor, MARK } from './util.js';
 import { menu, menuAt, modal, confirmBox, promptBox } from './ui.js';
 import { coverUrl } from './api.js';
@@ -142,8 +141,7 @@ export function editTrack(t) {
 }
 
 async function removeTrack(t) {
-  const external = false;
-  const ok = await confirmBox(T('Удалить трек?'), T(external ? '«{title}» исчезнет из библиотеки. Файлы из подключённых папок остаются на месте.' : '«{title}» исчезнет из библиотеки, файл будет удалён с диска. Файлы из подключённых папок остаются на месте.', { title: t.title }), T('Удалить'), true);
+  const ok = await confirmBox(T('Удалить трек?'), T('«{title}» исчезнет из библиотеки, файл будет удалён с диска. Файлы из подключённых папок остаются на месте.', { title: t.title }), T('Удалить'), true);
   if (!ok) return;
   await del('/api/tracks/' + t.id);
   player.forget([t.id]);
@@ -161,31 +159,24 @@ export function showList(route) {
   const pl = isPl ? S.playlists.find((p) => p.id === +route.slice(3)) : null;
   if (isPl && !pl) { go('library'); return; }
   if (isPl || route === 'favs') { showCollection(route, pl); return; }
-  const all = route === 'library' ? S.tracks : route === 'favs' ? S.tracks.filter((t) => t.fav) : pl.tracks.map((id) => S.byId.get(id)).filter(Boolean);
-  const title = route === 'library' ? T('Все треки') : route === 'favs' ? T('Мне нравится') : pl.name;
+  const all = S.tracks;
   const total = all.reduce((s, t) => s + (t.duration || 0), 0);
   const page = h('div', { class: 'page' });
 
-  const head = h('div', { class: 'head' + (route === 'library' && all.length ? ' sub' : '') });
-  if (isPl && all[0]) head.append(h('div', { class: 'head-cover', html: coverHTML(all[0], false) }));
-  const info = h('div', {}, h('h1', {}, title),
-    h('div', { class: 'meta' }, all.length ? `${all.length} ${plural(all.length, 'трек', 'трека', 'треков')}, ${fmtTotal(total)}` : (route === 'favs' ? T('Отмечайте сердечком то, что хочется слушать снова') : T('Пока пусто'))));
+  const head = h('div', { class: 'head' + (all.length ? ' sub' : '') });
+  const info = h('div', {}, h('h1', {}, T('Все треки')),
+    h('div', { class: 'meta' }, all.length ? `${all.length} ${plural(all.length, 'трек', 'трека', 'треков')}, ${fmtTotal(total)}` : T('Пока пусто')));
   const acts = h('div', { class: 'head-actions' });
   const playAll = (shuffle) => { const ids = V.list.map((t) => t.id); if (!ids.length) return; if (shuffle !== player.P.shuffle) player.toggleShuffle(); player.play(shuffle ? ids[Math.floor(Math.random() * ids.length)] : ids[0], ids); };
   if (all.length) {
     acts.append(h('button', { class: 'btn primary', onclick: () => playAll(false), html: icon('play') + T('Слушать') }),
       h('button', { class: 'btn', onclick: () => playAll(true), html: icon('shuffle') + T('Перемешать') }));
   }
-  if (route === 'library') acts.append(h('button', { class: 'btn', onclick: (e) => addMenu(e.currentTarget), html: icon('plus') + T('Добавить') }));
-  if (isPl) {
-    if (pl.sc_url) acts.append(h('button', { class: 'btn', title: T('Скачать новые треки из исходного плейлиста'), onclick: async () => { try { await post('/api/sc/import', { url: pl.sc_url, playlist_id: pl.id }); startPolling(); toast(T('Проверяю плейлист на SoundCloud…')); } catch (e) { toast(e.message, 'err'); } }, html: icon('refresh') + T('Обновить из SoundCloud') }));
-    acts.append(h('button', { class: 'btn', onclick: async () => { const n = await promptBox(T('Переименовать плейлист'), T('Название'), pl.name); if (!n) return; await patch('/api/playlists/' + pl.id, { name: n }); await refresh(); } , html: icon('edit') + T('Переименовать') }),
-      h('button', { class: 'btn danger', onclick: async () => { if (!(await confirmBox(T('Удалить плейлист?'), T('Плейлист «{name}» будет удалён. Треки останутся в библиотеке.', { name: pl.name }), T('Удалить'), true))) return; await del('/api/playlists/' + pl.id); await refresh(); go('library'); }, html: icon('trash') + T('Удалить') }));
-  }
+  acts.append(h('button', { class: 'btn', onclick: (e) => addMenu(e.currentTarget), html: icon('plus') + T('Добавить') }));
   info.append(acts); head.append(info);
   // Главная: «Моя волна», исполнители, часто слушаете, недавно добавленные; ниже — все треки списком
   let home = null;
-  if (route === 'library' && all.length) { home = homeSections(all, playAll); page.append(home); }
+  if (all.length) { home = homeSections(all, playAll); page.append(home); }
   page.append(head);
 
   if (!all.length) {
@@ -195,7 +186,7 @@ export function showList(route) {
 
   const tools = h('div', { class: 'list-tools' });
   const sel = h('select', { 'aria-label': T('Сортировка'), onchange: () => { V.sort[route] = sel.value; rebuild(); } });
-  const keys = isPl ? ['manual', 'title', 'artist', 'duration', 'plays'] : ['added', 'title', 'artist', 'duration', 'plays'];
+  const keys = ['added', 'title', 'artist', 'duration', 'plays'];
   const curSort = V.sort[route] || keys[0];
   keys.forEach((k) => sel.append(h('option', { value: k, selected: k === curSort }, SORTS[k][0])));
   const count = h('span', {});
@@ -211,7 +202,7 @@ export function showList(route) {
     const row = e.target.closest('.row'); if (!row) return;
     const t = V.list[+row.dataset.i]; if (!t) return;
     const act = e.target.closest('[data-act]');
-    if (act && act.dataset.act === 'fav') { updateTrack(t.id, { fav: t.fav ? 0 : 1 }); vl.reset(); if (route === 'favs') rebuild(); bus.emit('library-counts'); return; }
+    if (act && act.dataset.act === 'fav') { updateTrack(t.id, { fav: t.fav ? 0 : 1 }); vl.reset(); bus.emit('library-counts'); return; }
     if (act && act.dataset.act === 'more') { const r = act.getBoundingClientRect(); trackMenu(t, r.left - 170, r.bottom + 4, route); return; }
     if (act && act.dataset.act === 'queue') { player.enqueue(t.id, true); toast(T('«{title}» сыграет следующим', { title: t.title })); return; }
     if (S.cur && S.cur.id === t.id) { player.toggle(); return; }
@@ -416,7 +407,7 @@ export function addMenu(btn) {
 }
 
 // ============================================================ поиск: треки и исполнители SoundCloud
-const SC = { q: '', results: [], users: [], loading: false, error: '', lookup: null, offset: 0, more: false, url: '', tab: 'all' };
+const SC = { run: 0, paint: () => {}, q: '', results: [], users: [], loading: false, error: '', lookup: null, offset: 0, more: false, url: '', tab: 'all' };
 const isUrl = (s) => /(^https?:\/\/)?([\w-]+\.)?(soundcloud\.com|snd\.sc)\b/i.test(s.trim());
 
 function artistCard(u) {
@@ -444,6 +435,7 @@ export function showSC(params = '') {
     form, h('div', { class: 'hint', html: T('Enter ищет. {ctrl}+{enter} сразу скачивает лучший результат.', { ctrl: '<kbd>Ctrl</kbd>', enter: '<kbd>Enter</kbd>' }) })));
   const out = h('div', { id: 'sc-out' });
   page.append(out); view.append(page);
+  SC.paint = paint;  // ответ мог прийти, когда страницу уже открыли заново: рисуем на той, что видна
   paint();
   setTimeout(() => input.focus(), 50);
   const initial = qs.get('q');
@@ -479,26 +471,31 @@ export function showSC(params = '') {
 
   async function run(text, quick) {
     text = text.trim(); if (!text) return;
+    const my = ++SC.run, late = () => my !== SC.run;  // пока искали, запрос поменялся
     SC.error = ''; SC.lookup = null; SC.results = []; SC.users = []; SC.loading = true; SC.offset = 0; SC.more = false; SC.q = ''; SC.url = '';
     paint();
     try {
       if (isUrl(text)) {
         SC.url = text;
-        SC.lookup = await get('/api/sc/lookup?url=' + encodeURIComponent(text));
-        if (quick && SC.lookup.kind === 'track') { SC.loading = false; paint(); return remote.download(remote.toTrack(SC.lookup.tracks[0])); }
+        const found = await get('/api/sc/lookup?url=' + encodeURIComponent(text));
+        if (late()) return;
+        SC.lookup = found;
+        if (quick && SC.lookup.kind === 'track') { SC.loading = false; SC.paint(); return remote.download(remote.toTrack(SC.lookup.tracks[0])); }
       } else {
         SC.q = text;
-        if (quick) { const d = await post('/api/sc/quickadd', { q: text }); startPolling(); toast(T('Скачиваю «{title}»…', { title: (d.artist ? d.artist + ' – ' : '') + d.title })); SC.loading = false; }
+        if (quick) { const d = await post('/api/sc/quickadd', { q: text }); startPolling(); toast(T('Скачиваю «{title}»…', { title: (d.artist ? d.artist + ' – ' : '') + d.title })); }
         const [d, u] = await Promise.all([get('/api/sc/search?q=' + encodeURIComponent(text)), get('/api/sc/users?q=' + encodeURIComponent(text)).catch(() => ({ results: [] }))]);
+        if (late()) return;
         SC.results = d.results; SC.users = u.results || []; SC.more = d.results.length >= 24; SC.offset = d.results.length;
       }
-    } catch (e) { SC.error = e.message; }
-    SC.loading = false; paint();
+    } catch (e) { if (late()) return; SC.error = e.message; }
+    SC.loading = false; SC.paint();
   }
 
-  async function more() {
-    try { const d = await get(`/api/sc/search?q=${encodeURIComponent(SC.q)}&offset=${SC.offset}`); SC.results.push(...d.results); SC.offset += d.results.length; SC.more = d.results.length >= 24; paint(); }
-    catch (e) { toast(e.message, 'err'); }
+  async function more(ev) {
+    const my = SC.run; ev.currentTarget.disabled = true;  // второе нажатие принесло бы те же треки ещё раз
+    try { const d = await get(`/api/sc/search?q=${encodeURIComponent(SC.q)}&offset=${SC.offset}`); if (my !== SC.run) return; SC.results.push(...d.results); SC.offset += d.results.length; SC.more = d.results.length >= 24; SC.paint(); }
+    catch (e) { toast(e.message, 'err'); SC.paint(); }
   }
 }
 

@@ -1,16 +1,11 @@
-# Pulsar.exe
+# Velvet Needle.exe
 
 Маленькая программа для Windows: двойной щелчок запускает плеер без окна консоли.
 Она находит установленный Python (обычные установки с python.org, лаунчер `py`, PATH) и запускает `run.py`.
 Если Python нет, предлагает открыть страницу загрузки; если плеер не стартовал, показывает текст ошибки
-(полный журнал: `%TEMP%\pulsar-launch.log`).
+(полный журнал: `%TEMP%\velvet-needle-launch.log`).
 
-Сборка (на любой системе с Go 1.21+, интернет не нужен):
+Сборка: запустить `build.bat`. Нужен только компилятор C#, который уже есть в Windows 10 и 11, интернет не нужен.
+Готовый `Velvet Needle.exe` появится в папке плеера, рядом с `run.py`. В репозитории его нет, он лежит в архиве релиза.
 
-```
-python mksyso.py rsrc_windows_amd64.syso i16.png i20.png i24.png i32.png i40.png i48.png i64.png i128.png i256.png
-GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -s -w" -o Pulsar.exe .
-```
-
-PNG-картинки иконки получаются из `web/icon.svg`, например: `rsvg-convert -w 32 -h 32 web/icon.svg -o i32.png`.
-`mksyso.py` упаковывает их в ресурс иконки, который Go вшивает в exe.
+`icon.ico` сделан из `web/icon.svg` (размеры от 16 до 256 пикселей).

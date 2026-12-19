@@ -2,6 +2,8 @@
 import json
 import os
 import re
+import shutil
+import struct
 import subprocess
 import threading
 import time
@@ -85,8 +87,69 @@ NETEASE = [
 OVH = {("Тень", "Только слова"): "Paroles de la chanson Только слова par Тень\r\nпервая строка\nвторая строка"}
 
 
+def mp3_silence(seconds):
+    """Тишина в mp3: кадры MPEG1 Layer III, 64 кбит/с, 44,1 кГц, моно (208 байт, 1152 сэмпла)."""
+    return (b"\xff\xfb\x50\xc0" + bytes(204)) * round(seconds * 44100 / 1152)
+
+
+def fake_m4a(seconds, title="", artist=""):
+    """Заголовок MP4 с длительностью. Звука нет: серверу важны только сигнатура и атом mvhd."""
+    def box(name, body):
+        return struct.pack(">I4s", len(body) + 8, name) + body
+    def tag(name, text):
+        return box(name, box(b"data", struct.pack(">II", 1, 0) + text.encode())) if text else b""
+    udta = box(b"udta", box(b"meta", bytes(4) + box(b"ilst", tag(b"\xa9nam", title) + tag(b"\xa9ART", artist)))) if title else b""
+    mvhd = bytes(12) + struct.pack(">II", 1000, int(seconds * 1000)) + bytes(80)
+    return box(b"ftyp", b"M4A \0\0\2\0isomiso2") + box(b"moov", box(b"mvhd", mvhd) + udta) + box(b"mdat", bytes(20000))
+
+
+def make_flac(path, seconds, title, artist):
+    """Заголовок FLAC с длительностью и тегами, без звука."""
+    rate = 44100
+    info = bytes(10) + ((rate << 44) | (1 << 41) | (15 << 36) | int(seconds * rate)).to_bytes(8, "big") + bytes(16)
+    tags = [b"TITLE=" + title.encode(), b"ARTIST=" + artist.encode()]
+    vc = struct.pack("<I", 0) + struct.pack("<I", len(tags)) + b"".join(struct.pack("<I", len(t)) + t for t in tags)
+    with open(path, "wb") as f:
+        f.write(b"fLaC" + b"\x00" + len(info).to_bytes(3, "big") + info + b"\x84" + len(vc).to_bytes(3, "big") + vc + bytes(3000))
+
+
+def make_m4a(path, seconds, title, artist):
+    with open(path, "wb") as f:
+        f.write(fake_m4a(seconds, title, artist))
+
+
+def make_aac(path, seconds=8):
+    if not shutil.which("ffmpeg"):
+        with open(path, "wb") as f:
+            f.write(fake_m4a(seconds))
+        return
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=%d" % seconds,
+                    "-c:a", "aac", "-b:a", "96k", path], check=True)
+
+
+def _plain_fixtures(folder):
+    """Без ffmpeg: сервер не раскодирует ни звук, ни картинки, поэтому хватает правильных сигнатур и размеров."""
+    def put(name, data):
+        with open(os.path.join(folder, name), "wb") as f:
+            f.write(data)
+
+    def jpg(n):
+        return b"\xff\xd8\xff\xe0" + b"A" * (n - 6) + b"\xff\xd9"
+    put("tone.mp3", mp3_silence(6))
+    put("seg0.mp3", mp3_silence(3))
+    put("seg1.mp3", mp3_silence(3))
+    put("cover.jpg", jpg(2000))
+    put("big.jpg", jpg(9000))
+    put("clip.webm", b"\x1a\x45\xdf\xa3" + b"\0" * 5000)
+
+
 def make_fixtures(folder):
     os.makedirs(folder, exist_ok=True)
+    if not shutil.which("ffmpeg"):
+        _plain_fixtures(folder)
+        FIX.update({"folder": folder, "tone": os.path.join(folder, "tone.mp3"), "cover": os.path.join(folder, "cover.jpg"),
+                    "big": os.path.join(folder, "big.jpg"), "clip": os.path.join(folder, "clip.webm")})
+        return FIX
     tone = os.path.join(folder, "tone.mp3")
 
     def ff(*a):
@@ -134,12 +197,23 @@ class H(BaseHTTPRequestHandler):
         if p == "/assets/b.js":
             return self.out(200, ('var e={api:"x",client_id:"%s",z:1};' % CID["valid"]).encode(), "application/javascript")
         # ---- CDN и обложки
+        if p.startswith("/art/") and CTL.get("no_art"):
+            return self.out(503, {"error": "art"})
         if p.startswith("/art/"):
             src = FIX["big"] if "t500x500" in p else FIX["cover"]
             return self.out(200, open(src, "rb").read(), "image/jpeg")
         m = re.fullmatch(r"/cdn/(\d+)\.mp3", p)
         if m:
             data = open(FIX["tone"], "rb").read()
+            if CTL.get("cut", 0) > 0:  # обрыв связи: обещали весь файл, отдали половину
+                CTL["cut"] -= 1
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/mpeg")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data[:len(data) // 2])
+                self.close_connection = True
+                return
             if CTL.get("slow"):  # медленный CDN: размер известен сразу, данные идут кусками
                 self.send_response(200)
                 self.send_header("Content-Type", "audio/mpeg")

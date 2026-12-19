@@ -230,8 +230,10 @@ class DB:
             if pos is None:
                 r = self.one("SELECT COALESCE(MAX(pos),-1)+1 AS n FROM playlist_tracks WHERE playlist_id=?", (pid,))
                 pos = r["n"]
-            self.c.execute("INSERT OR IGNORE INTO playlist_tracks(playlist_id,track_id,pos) VALUES(?,?,?)",
-                           (pid, tid, pos))
+            # трек или плейлист могли удалить, пока шла загрузка: записей «в никуда» не оставляем
+            self.c.execute("INSERT OR IGNORE INTO playlist_tracks(playlist_id,track_id,pos) SELECT ?,?,? "
+                           "WHERE EXISTS(SELECT 1 FROM playlists WHERE id=?) AND EXISTS(SELECT 1 FROM tracks WHERE id=?)",
+                           (pid, tid, pos, pid, tid))
             self.c.commit()
             self.rev += 1
 
