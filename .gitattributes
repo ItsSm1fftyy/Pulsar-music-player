@@ -1,0 +1,4 @@
+# скрипты запуска: с чужими переносами строк они не работают
+*.sh text eol=lf
+*.command text eol=lf
+*.bat text eol=crlf
