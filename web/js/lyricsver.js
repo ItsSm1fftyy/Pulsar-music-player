@@ -50,6 +50,15 @@ export function open(t, preset) {
         h('button', { class: 'btn sm', type: 'button', onclick: () => apply(1) }, T('Сбросить'))));
   };
 
+  // Одноимённых записей бывает десяток, а отмечена «Выбран» только одна: выбранная в этом окне,
+  // а если окно только открыли — самая близкая по длительности. Остальные можно попробовать.
+  let chosen = null;
+  const currentOf = (items, current) => {
+    const named = items.filter((c) => current && current === `${c.artist} – ${c.title}` + (c.source && c.source !== 'LRCLIB' ? ` (${c.source})` : ''));
+    const far = (c) => Math.abs(c.duration - (t.lyr_dur || 0));
+    return named.find((c) => c.id === chosen) || named.sort((a, b) => far(a) - far(b))[0] || null;
+  };
+
   const pick = async (c, btn) => {
     btn.disabled = true;
     try {
@@ -60,6 +69,7 @@ export function open(t, preset) {
         Object.assign(t, S.byId.get(t.id) || {});
       }
       Object.assign(t, S.byId.get(t.id) || {});
+      chosen = c.id;
       const now = S.byId.get(t.id) || t;
       toast(now.lyrics === 'synced' ? T('Текст выбран, синхронизация включена') : T('Текст выбран (без таймингов)'), 'ok');
       paintInfo(); paintScale(); search(isLink(q.value) ? '' : q.value.trim());
@@ -69,8 +79,9 @@ export function open(t, preset) {
 
   const show = (items, current, head) => {
     status.textContent = head;
+    const cur = currentOf(items, current);
     list.replaceChildren(...items.map((c) => {
-      const same = current && (current === `${c.artist} – ${c.title}` || current === `${c.artist} – ${c.title} (${c.source})`);
+      const same = c === cur;
       const dd = c.dd == null ? '' : c.dd <= 2 ? T('длительность совпадает') : T('длительность отличается на {n} с', { n: Math.round(c.dd) });
       const b = h('button', { class: 'btn sm' + (c.ok && !same ? ' primary' : ''), type: 'button', onclick: () => pick(c, b) }, same ? T('Выбран') : T('Выбрать'));
       if (same) b.disabled = true;

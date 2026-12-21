@@ -83,6 +83,12 @@ NETEASE = [
      "lrc": "[00:00.00] 作词 : Тень\n[00:00.10] 作曲 : Тень\n[00:01.00] Свет фонарей\n[00:03.00] Город не спит"},
     {"id": 9002, "name": "Ночной город", "artist": "Чужая группа", "ms": 240000, "lrc": "[00:01.00] ЧУЖОЙ\n[00:02.00] ТЕКСТ"},
     {"id": 9003, "name": "Neon Rain", "artist": "Aria Vale", "ms": 6000, "lrc": "[00:00.50] NE line one\n[00:02.00] NE line two"},
+    # как на настоящем сайте: песня есть, а вместо текста только авторы, фраза «инструментальная музыка» или ничего
+    {"id": 9004, "name": "Neon Rain", "artist": "Aria Vale", "ms": 6000, "lrc": "[00:00.00-1] 作词 : Aria Vale\n[00:00.00-1] 作曲 : Aria Vale\n"},
+    {"id": 9005, "name": "Neon Rain", "artist": "Aria Vale", "ms": 6000, "lrc": "[99:00.00]纯音乐，请欣赏"},
+    {"id": 9006, "name": "Neon Rain", "artist": "Aria Vale", "ms": 6000, "lrc": None},
+    {"id": 9007, "name": "Neon Rain", "artist": "Aria Vale", "ms": 6000, "lrc": "простой текст\nбез таймингов"},
+    {"id": 9008, "name": "Neon Rain", "artist": "Aria Vale", "ms": 6000, "code": -460},  # сайт ограничил запросы
 ]
 OVH = {("Тень", "Только слова"): "Paroles de la chanson Только слова par Тень\r\nпервая строка\nвторая строка"}
 
@@ -287,6 +293,10 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/song/lyric":
             for n in NETEASE:
                 if str(n["id"]) == q.get("id"):
+                    if n.get("code"):
+                        return self.out(200, {"code": n["code"], "msg": "Cheating"})
+                    if n["lrc"] is None:
+                        return self.out(200, {"code": 200, "uncollected": True, "lrc": {"lyric": ""}})
                     return self.out(200, {"code": 200, "lrc": {"lyric": n["lrc"]}})
             return self.out(200, {"code": 200, "nolyric": True})
         m = re.fullmatch(r"/v1/([^/]+)/([^/]+)", p)

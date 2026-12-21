@@ -47,6 +47,7 @@ DICT = {
     "Клип найден": ("Кліп знайдено", "Video found", "Video gefunden", "Vídeo encontrado"),
     "%d из %d": ("%d з %d", "%d of %d", "%d von %d", "%d de %d"),
     "Добавлено: %d": ("Додано: %d", "Added: %d", "Hinzugefügt: %d", "Añadidas: %d"),
+    "NetEase не отвечает, попробуйте позже": ("NetEase не відповідає, спробуйте пізніше", "NetEase is not responding, try again later", "NetEase antwortet nicht, versuchen Sie es später erneut", "NetEase no responde, inténtelo más tarde"),
     "Такого текста нет": ("Такого тексту немає", "No such lyrics", "Diesen Songtext gibt es nicht", "No existe esa letra"),
     "В LRCLIB нет такого текста": ("У LRCLIB немає такого тексту", "LRCLIB has no such lyrics", "LRCLIB hat diesen Songtext nicht", "LRCLIB no tiene esa letra"),
     "Ищу текст": ("Шукаю текст", "Looking for lyrics", "Suche Songtext", "Buscando la letra"),

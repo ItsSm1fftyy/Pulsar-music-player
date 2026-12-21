@@ -6,7 +6,9 @@
 """
 import difflib
 import http.client
+import threading
 import time
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 import json
 import re
@@ -18,7 +20,7 @@ from . import config
 
 
 class LyricsError(Exception):
-    """Нет связи с LRCLIB или сервис ответил ошибкой."""
+    """Нет связи с сайтом текстов или он ответил ошибкой."""
 
 
 _NOISE = re.compile(
@@ -331,6 +333,9 @@ def candidates(title, artist="", album="", duration=0, uploader="", query=None, 
             return None
 
     query = (query or "").strip()
+    ne_ex = ThreadPoolExecutor(max_workers=1)  # NetEase отвечает около секунды: спрашиваем одновременно с LRCLIB
+    ne_f = ne_ex.submit(_ne_candidates, query or ("%s %s" % ctx["pairs"][0] if ctx["pairs"] else title).strip(), ctx, not query) if more else None
+    ne_ex.shutdown(wait=False)
     if query:
         add(call("/api/search", {"q": query}))
         add(call("/api/search", {"track_name": query}))
@@ -342,8 +347,8 @@ def candidates(title, artist="", album="", duration=0, uploader="", query=None, 
             add(call("/api/search", p))
         a, t = ctx["pairs"][0] if ctx["pairs"] else ("", title)
         add(call("/api/search", {"q": ("%s %s" % (a, t)).strip()}))
-    if more:
-        for c in ne_search(query or ("%s %s" % ctx["pairs"][0] if ctx["pairs"] else title).strip(), limit=6):
+    if ne_f is not None:
+        for c in ne_f.result():
             if c["id"] not in seen:
                 seen.add(c["id"])
                 found.append(c)
@@ -361,10 +366,11 @@ def describe(records, ctx, hide_unlike=False):
             continue
         out.append({"id": c.get("id"), "artist": c.get("artistName") or "", "title": c.get("trackName") or "",
                     "album": c.get("albumName") or "", "duration": float(c.get("duration") or 0),
-                    "synced": None if c.get("source") == "NetEase" else bool(c.get("syncedLyrics")), "source": c.get("source") or "LRCLIB",
+                    "synced": None if c.get("source") == "NetEase" and not _has_text(c) else bool(c.get("syncedLyrics")), "source": c.get("source") or "LRCLIB",
                     "score": round(ev["score"], 3), "ok": ev["ok"],
                     "dd": None if ev["dd"] is None else round(ev["dd"], 1)})
-    out.sort(key=lambda x: (-x["score"], x["id"] or 0))
+    # при равной оценке сначала LRCLIB; номера NetEase — строки, с числами их не сравнить, порядок у них как в поиске
+    out.sort(key=lambda x: (-x["score"], isinstance(x["id"], str), 0 if isinstance(x["id"], str) else x["id"] or 0))
     return out
 
 
@@ -471,6 +477,10 @@ _NE_HEAD = {"User-Agent": config.UA, "Referer": "https://music.163.com/", "Accep
 _CREDIT = re.compile(r"(作词|作曲|编曲|制作|混音|母带|和声|吉他|贝斯|鼓手?|录音|监制|出品|发行|统筹|企划|词|曲)\s*[:：]|^\s*(lyrics|music|composer|producer|arranged)\s*by\b", re.I)
 
 
+# Вместо текста NetEase иногда пишет «инструментальная музыка, приятного прослушивания» или «текста пока нет»
+_NO_WORDS = re.compile(r"^(此歌曲为)?(没有填词的)?纯音乐\s*([，,]\s*请您?欣赏)?[\s。.！!…]*$|^暂无歌词[\s。.！!…]*$")
+
+
 def _get_any(url, headers, timeout=7):
     t0 = time.time()
     try:
@@ -504,20 +514,40 @@ def ne_search(q, limit=8):
 
 
 def _clean_lrc(text):
-    """Убирает служебные строки NetEase («作词 : …», «作曲 : …») и пустые заголовки."""
+    """Убирает служебные строки NetEase («作词 : …», «作曲 : …», «纯音乐，请欣赏») и пустые заголовки."""
     keep = []
     for line in (text or "").splitlines():
         body = re.sub(r"\[[^\]]*\]", "", line).strip()
-        if body and _CREDIT.search(body):
+        if body and (_CREDIT.search(body) or _NO_WORDS.match(body)):
             continue
         keep.append(line)
     return "\n".join(keep).strip()
 
 
-def ne_text(nid):
-    """Текст песни NetEase: ('synced'|'plain', текст) или (None, '')."""
-    d = _get_any("%s/api/song/lyric?%s" % (config.NETEASE_BASE, urllib.parse.urlencode({"id": int(nid), "lv": -1, "kv": -1, "tv": -1})), _NE_HEAD)
-    if not isinstance(d, dict) or d.get("nolyric") or d.get("uncollected"):
+_ne_known = OrderedDict()  # последние ответы NetEase: текст для списка вариантов не загружается второй раз при выборе
+_ne_lock = threading.Lock()
+
+
+def ne_text(nid, timeout=7):
+    """Текст песни NetEase: ('synced'|'plain', текст) или (None, ''), если текста нет. LyricsError — сайт не ответил."""
+    nid = int(nid)
+    with _ne_lock:
+        if nid in _ne_known:
+            _ne_known.move_to_end(nid)
+            return _ne_known[nid]
+    d = _get_any("%s/api/song/lyric?%s" % (config.NETEASE_BASE, urllib.parse.urlencode({"id": nid, "lv": -1, "kv": -1, "tv": -1})), _NE_HEAD, timeout)
+    if not isinstance(d, dict) or d.get("code", 200) != 200:
+        raise LyricsError("NetEase не отвечает, попробуйте позже")
+    res = _ne_parse(d)
+    with _ne_lock:
+        _ne_known[nid] = res
+        while len(_ne_known) > 100:
+            _ne_known.popitem(last=False)
+    return res
+
+
+def _ne_parse(d):
+    if d.get("nolyric") or d.get("uncollected"):
         return None, ""
     raw = _clean_lrc(((d.get("lrc") or {}).get("lyric") or "") if isinstance(d.get("lrc"), dict) else "")
     timed = [l for l in raw.splitlines() if re.match(r"^\s*\[\d+:\d+(?:[.:]\d+)?\]\s*\S", l)]
@@ -539,11 +569,27 @@ def ovh_text(artist, title):
     return text if len(text) > 10 else ""
 
 
-def _ne_full(c):
-    kind, text = ne_text(int(str(c["id"]).split(":", 1)[1]))
+def _ne_full(c, timeout=7):
+    kind, text = ne_text(int(str(c["id"]).split(":", 1)[1]), timeout)
     if not kind:
         return None
     return dict(c, syncedLyrics=text if kind == "synced" else None, plainLyrics=None if kind == "synced" else text)
+
+
+def _ne_candidates(q, ctx, hide_unlike):
+    """Варианты NetEase для списка. Песня там есть почти всегда, а текст к ней далеко не всегда (часто только имена
+    авторов), поэтому тексты загружаются сразу и пустые записи в список не попадают."""
+    rows = [c for c in ne_search(q, limit=6) if not hide_unlike or _evaluate(c, ctx)["t"] >= 0.4]
+    if not rows:
+        return []
+
+    def full(c):
+        try:
+            return _ne_full(c, timeout=4)
+        except LyricsError:
+            return c  # сайт не ответил: есть ли текст, неизвестно, оставляем вариант
+    with ThreadPoolExecutor(max_workers=len(rows)) as ex:
+        return [c for c in ex.map(full, rows) if c]
 
 
 def find_more(title, artist="", duration=0, have_plain=False):
@@ -563,7 +609,10 @@ def find_more(title, artist="", duration=0, have_plain=False):
     ranked.sort(key=lambda x: -x[0])
     plain = None
     for _, c in ranked[:3]:
-        full = _ne_full(c)
+        try:
+            full = _ne_full(c)
+        except LyricsError:
+            continue
         if full and full.get("syncedLyrics"):
             return _result(full)
         if full and plain is None:
