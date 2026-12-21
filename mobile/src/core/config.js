@@ -1,6 +1,6 @@
 // Адреса внешних сервисов и общие константы (как pulsar/config.py).
 // Адреса можно подменить через configure(): так проверки идут на заглушки.
-export const VERSION = '1.4.1-android';
+export const VERSION = '1.4.2-android';
 
 export const config = {
   SC_SITE: 'https://soundcloud.com',
