@@ -42,6 +42,7 @@ export const DICT = {
   "в потоке нет звука": ["у потоці немає звуку","no audio in the stream","kein Ton im Stream","no hay audio en la transmisión"],
   "Нет связи, повторю через {0} с": ["Немає зв'язку, повторю через {0} с","No connection, retrying in {0} s","Keine Verbindung, neuer Versuch in {0} s","Sin conexión, reintento en {0} s"],
   "Трек не найден": ["Трек не знайдено","Track not found","Titel nicht gefunden","Pista no encontrada"],
+  "NetEase не отвечает, попробуйте позже": ["NetEase не відповідає, спробуйте пізніше","NetEase is not responding, try again later","NetEase antwortet nicht, versuchen Sie es später erneut","NetEase no responde, inténtelo más tarde"],
   "Такого текста нет": ["Такого тексту немає","No such lyrics","Diesen Songtext gibt es nicht","No existe esa letra"],
   "В LRCLIB нет такого текста": ["У LRCLIB немає такого тексту","LRCLIB has no such lyrics","LRCLIB hat diesen Songtext nicht","LRCLIB no tiene esa letra"],
   "вручную": ["вручну","manual","manuell","manual"],

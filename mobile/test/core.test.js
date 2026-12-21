@@ -391,6 +391,19 @@ test('логика плеера на заглушках', async () => {
     check('если в LRCLIB есть текст с таймингами, он и остаётся', r.id === 1, r);
     r = await ly.find('Midnight Drive', 'Ghost Signal', '', 6, '', true);
     check('в LRCLIB только простой текст, других вариантов нет → остаётся простой', r.kind === 'plain' && r.id === 2, r);
+    [s, d] = await call('GET', `/api/lyrics/${nr.id}/candidates`);
+    const ne = new Map(d.items.filter((c) => c.source === 'NetEase').map((c) => [c.id, c.synced]));
+    check('записей NetEase без текста в списке нет (только авторы, инструментал, пусто)', !['ne:9004', 'ne:9005', 'ne:9006'].some((k) => ne.has(k)), [...ne]);
+    check('у записей NetEase видно, есть ли тайминги', ne.get('ne:9003') === true && ne.get('ne:9007') === false, [...ne]);
+    check('если NetEase не ответил, вариант остаётся без пометки', ne.has('ne:9008') && ne.get('ne:9008') === null, [...ne]);
+    [s, d] = await call('POST', `/api/lyrics/${nr.id}/use`, { id: 'ne:9008' });
+    check('NetEase не ответил → об этом и сказано, а не «нет текста»', s === 502 && d.error.includes('NetEase'), [s, d]);
+    [s, d] = await call('POST', `/api/lyrics/${nr.id}/use`, { id: 'ne:9005' });
+    check('фраза «инструментальная музыка» не сохраняется как текст', s === 400, [s, d]);
+    [s, d] = await call('POST', `/api/lyrics/${nr.id}/use`, { id: 'ne:9003', artist: 'Aria Vale', title: 'Neon Rain', duration: 6 });
+    d2 = (await call('GET', `/api/lyrics/${nr.id}`))[1];
+    check('выбор варианта NetEase подставляет его текст', s === 200 && d.kind === 'synced' && d2.text.includes('NE line one') && d2.match === 'Aria Vale – Neon Rain (NetEase)', [s, d, d2]);
+    await call('POST', `/api/lyrics/${nr.id}/use`, { id: 1 });
 
     console.log('== сбой сети при загрузке');
     {

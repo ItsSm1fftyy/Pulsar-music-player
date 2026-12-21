@@ -265,6 +265,9 @@ export async function candidates(title, artist = '', album = '', duration = 0, u
     }
   };
   query = (query || '').trim();
+  // NetEase отвечает около секунды: спрашиваем одновременно с LRCLIB
+  const neP = more ? neCandidates(query || (ctx.pairs.length ? `${ctx.pairs[0][0]} ${ctx.pairs[0][1]}` : title).trim(), ctx, !query) : null;
+  if (neP) neP.catch(() => {});
   if (query) {
     add(await call('/api/search', { q: query }));
     add(await call('/api/search', { track_name: query }));
@@ -277,10 +280,7 @@ export async function candidates(title, artist = '', album = '', duration = 0, u
     const [a, t] = ctx.pairs.length ? ctx.pairs[0] : ['', title];
     add(await call('/api/search', { q: `${a} ${t}`.trim() }));
   }
-  if (more) {
-    const q = query || (ctx.pairs.length ? `${ctx.pairs[0][0]} ${ctx.pairs[0][1]}` : title).trim();
-    for (const c of await neSearch(q, 6)) if (!seen.has(c.id)) { seen.add(c.id); found.push(c); }
-  }
+  if (neP) for (const c of await neP) if (!seen.has(c.id)) { seen.add(c.id); found.push(c); }
   if (!answered && lastErr && !found.length) throw lastErr;
   return describe(found, ctx, !query).slice(0, limit);
 }
@@ -292,11 +292,12 @@ export function describe(records, ctx, hideUnlike = false) {
     const ev = evaluate(c, ctx);
     if (hideUnlike && ev.t < 0.4) continue;
     out.push({ id: c.id ?? null, artist: c.artistName || '', title: c.trackName || '', album: c.albumName || '',
-      duration: Number(c.duration || 0), synced: c.source === 'NetEase' ? null : !!c.syncedLyrics, source: c.source || 'LRCLIB',
+      duration: Number(c.duration || 0), synced: c.source === 'NetEase' && !hasText(c) ? null : !!c.syncedLyrics, source: c.source || 'LRCLIB',
       score: pyRound(ev.score, 3), ok: ev.ok, dd: ev.dd === null ? null : pyRound(ev.dd, 1) });
   }
-  const idKey = (x) => (typeof x.id === 'number' ? x.id : 0);
-  out.sort((x, y) => (y.score - x.score) || (idKey(x) - idKey(y)));
+  // при равной оценке сначала LRCLIB; номера NetEase — строки, порядок у них как в поиске
+  const idKey = (x) => (typeof x.id === 'number' ? x.id : 0), other = (x) => (typeof x.id === 'string' ? 1 : 0);
+  out.sort((x, y) => (y.score - x.score) || (other(x) - other(y)) || (idKey(x) - idKey(y)));
   return out;
 }
 
@@ -388,6 +389,9 @@ export async function fromLink(text, title = '', artist = '', duration = 0) {
 const neHead = () => ({ 'User-Agent': config.UA, Referer: 'https://music.163.com/', Accept: 'application/json' });
 const CREDIT = rx('(作词|作曲|编曲|制作|混音|母带|和声|吉他|贝斯|鼓手?|录音|监制|出品|发行|统筹|企划|词|曲)\\s*[:：]|^\\s*(lyrics|music|composer|producer|arranged)\\s*by\\b', 'i');
 
+// Вместо текста NetEase иногда пишет «инструментальная музыка, приятного прослушивания» или «текста пока нет»
+const NO_WORDS = /^(此歌曲为)?(没有填词的)?纯音乐\s*([，,]\s*请您?欣赏)?[\s。.！!…]*$|^暂无歌词[\s。.！!…]*$/u;
+
 async function getAny(url, headers, timeout = 7000) {
   try {
     const r = await P.http.request({ url, headers, type: 'text', timeout });
@@ -411,21 +415,34 @@ export async function neSearch(q, limit = 8) {
   return out;
 }
 
-// Убирает служебные строки NetEase («作词 : …», «作曲 : …») и пустые заголовки
+// Убирает служебные строки NetEase («作词 : …», «作曲 : …», «纯音乐，请欣赏») и пустые заголовки
 function cleanLrc(text) {
   const keep = [];
   for (const line of (text || '').split(/\r\n|\r|\n/)) {
     const body = line.replace(/\[[^\]]*\]/g, '').trim();
-    if (body && CREDIT.test(body)) continue;
+    if (body && (CREDIT.test(body) || NO_WORDS.test(body))) continue;
     keep.push(line);
   }
   return keep.join('\n').trim();
 }
 
-// Текст песни NetEase: [synced|plain, текст] или [null, '']
-export async function neText(nid) {
-  const d = await getAny(`${config.NETEASE_BASE}/api/song/lyric?${qs({ id: Math.trunc(Number(nid)), lv: -1, kv: -1, tv: -1 })}`, neHead());
-  if (!d || typeof d !== 'object' || d.nolyric || d.uncollected) return [null, ''];
+// последние ответы NetEase: текст для списка вариантов не загружается второй раз при выборе
+const neKnown = new Map();
+
+// Текст песни NetEase: [synced|plain, текст] или [null, ''], если текста нет. LyricsError — сайт не ответил.
+export async function neText(nid, timeout = 7000) {
+  nid = Math.trunc(Number(nid));
+  if (neKnown.has(nid)) return neKnown.get(nid);
+  const d = await getAny(`${config.NETEASE_BASE}/api/song/lyric?${qs({ id: nid, lv: -1, kv: -1, tv: -1 })}`, neHead(), timeout);
+  if (!d || typeof d !== 'object' || (d.code ?? 200) !== 200) throw new LyricsError(T('NetEase не отвечает, попробуйте позже'));
+  const res = neParse(d);
+  neKnown.set(nid, res);
+  if (neKnown.size > 100) neKnown.delete(neKnown.keys().next().value);
+  return res;
+}
+
+function neParse(d) {
+  if (d.nolyric || d.uncollected) return [null, ''];
   const raw = cleanLrc(d.lrc && typeof d.lrc === 'object' ? d.lrc.lyric || '' : '');
   const lines = raw.split(/\r\n|\r|\n/);
   const timed = lines.filter((l) => /^\s*\[\d+:\d+(?:[.:]\d+)?\]\s*\S/.test(l));
@@ -447,10 +464,21 @@ export async function ovhText(artist, title) {
   return text.length > 10 ? text : '';
 }
 
-async function neFull(c) {
-  const [kind, text] = await neText(String(c.id).split(':')[1]);
+async function neFull(c, timeout = 7000) {
+  const [kind, text] = await neText(String(c.id).split(':')[1], timeout);
   if (!kind) return null;
   return { ...c, syncedLyrics: kind === 'synced' ? text : null, plainLyrics: kind === 'synced' ? null : text };
+}
+
+// Варианты NetEase для списка. Песня там есть почти всегда, а текст к ней далеко не всегда (часто только имена
+// авторов), поэтому тексты загружаются сразу и пустые записи в список не попадают.
+async function neCandidates(q, ctx, hideUnlike) {
+  const rows = (await neSearch(q, 6)).filter((c) => !hideUnlike || evaluate(c, ctx).t >= 0.4);
+  const full = await Promise.all(rows.map((c) => neFull(c, 4000).catch((e) => {
+    if (e instanceof LyricsError) return c;   // сайт не ответил: есть ли текст, неизвестно, оставляем вариант
+    throw e;
+  })));
+  return full.filter(Boolean);
 }
 
 // Поиск на других сайтах, когда в LRCLIB нет текста с таймингами. Результат как у find() или null.
@@ -470,7 +498,7 @@ export async function findMore(title, artist = '', duration = 0, havePlain = fal
   ranked = ranked.sort((x, y) => y[0] - x[0]);
   let plain = null;
   for (const [, c] of ranked.slice(0, 3)) {
-    const full = await neFull(c);
+    const full = await neFull(c).catch(() => null);
     if (full && full.syncedLyrics) return result(full);
     if (full && plain === null) plain = full;
   }
