@@ -21,11 +21,12 @@ export function open(t, preset) {
 
   const paintInfo = () => {
     const rec = t.lyr_dur || 0, dd = rec ? (t.duration || 0) - rec : 0;
-    info.replaceChildren(
+    // filter: replaceChildren(null) вставляет слово «null»
+    info.replaceChildren(...[
       h('div', {}, h('span', { class: 'k' }, T('Сейчас')), h('b', {}, t.lyrics === 'synced' || t.lyrics === 'plain' ? (t.lyr_match === 'вручную' ? T('вручную') : t.lyr_match || T('без названия')) : T('текста нет'))),
       t.lyrics === 'synced' || t.lyrics === 'plain' ? h('div', {}, h('span', { class: 'k' }, T('Тайминги')), t.lyrics === 'synced' ? T('есть, строки идут под музыку') : T('нет, прокрутка приблизительная')) : null,
       rec ? h('div', {}, h('span', { class: 'k' }, T('Длительность')), T('трек {a}, текст рассчитан на {b}', { a: fmtTime(t.duration), b: fmtTime(rec) }),
-        Math.abs(dd) > 3 && Math.abs(scaleOf(t) - 1) < 0.02 ? h('span', { class: 'warn' }, T(' (разница {n} с: возможно, другая версия)', { n: Math.abs(Math.round(dd)) })) : null) : null);
+        Math.abs(dd) > 3 && Math.abs(scaleOf(t) - 1) < 0.02 ? h('span', { class: 'warn' }, T(' (разница {n} с: возможно, другая версия)', { n: Math.abs(Math.round(dd)) })) : null) : null].filter(Boolean));
   };
 
   const apply = async (v) => {
