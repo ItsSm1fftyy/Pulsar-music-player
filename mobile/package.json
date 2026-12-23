@@ -1,6 +1,6 @@
 {
   "name": "pulsar-mobile",
-  "version": "1.4.3",
+  "version": "1.4.4",
   "license": "MIT",
   "private": true,
   "description": "Velvet Needle для Android: интерфейс плеера в оболочке Capacitor, логика сервера на JavaScript",
