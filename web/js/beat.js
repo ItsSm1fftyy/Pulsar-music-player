@@ -93,6 +93,7 @@ export function sync() {
   } else if (!want && running) {
     running = false;
     clearTimeout(timer); timer = 0;
+    if (an) { try { src.disconnect(an); } catch (e) { /* уже отключён */ } an = src = null; }  // иначе он считается и в фоне
     rest();
   }
 }
