@@ -41,7 +41,12 @@ export const PRESETS = [
 ];
 export const presetGains = (key) => { const p = PRESETS.find((x) => x[0] === key); return p ? p[2].slice() : null; };
 
-export const FX = { state: 'idle', error: '', an: null, ctx: null };
+export const FX = {
+  state: 'idle', error: '', an: null, ctx: null,
+  // для проверок: точка входа перед эквалайзером (создаётся при первом обращении) и звук на выходе
+  get input() { if (!g) return null; if (!g.input) { g.input = FX.ctx.createGain(); link(); } return g.input; },
+  get out() { return g && (g.st.lim && boosted() ? g.st.lim.out : g.master); },
+};
 const wants = new Set();
 let el = null, getVol = () => 1;
 let g = null, building = null, trackFx = null, ir = null, sat = null, retryArmed = false;
@@ -116,10 +121,13 @@ function boosted() {
   return s.on && (s.bass > 0.05 || s.pre > 0.05 || eqGains().some((v) => v > 0.05));
 }
 
+// Плавные переходы назначаем чуть вперёд: команда доходит до звукового потока не сразу, и у опоздавшей срезалось бы начало
+const soon = () => FX.ctx.currentTime + 0.02;
+
 export function applyEq() {
   if (!g) return;
   route();
-  const s = eqState(), on = s.on, t = FX.ctx.currentTime, gains = eqGains(), st = g.st;
+  const s = eqState(), on = s.on, t = soon(), gains = eqGains(), st = g.st;
   gains.forEach((v, i) => { if (st['f' + i]) st['f' + i].out.gain.setTargetAtTime(on ? v : 0, t, 0.03); });
   if (st.pre) st.pre.out.gain.setTargetAtTime(dbToLin(on ? s.pre + headroomDb() : 0), t, 0.03);
   if (st.bass) {
@@ -137,12 +145,14 @@ export function applyEq() {
 export function applyVolume() {
   if (g && FX.state === 'ready') {
     el.volume = 1;
-    const v = clamp(getVol(), 0, 1), t = FX.ctx.currentTime, lim = g.st.lim, boost = boosted();
-    // с ограничителем звук идёт через него, без него — через master; между ними короткий плавный переход
-    if (!g.solo) g.master.gain.setTargetAtTime(lim && boost ? 0 : v, t, 0.015);
+    const v = clamp(getVol(), 0, 1), t = soon(), lim = g.st.lim, boost = boosted();
+    // с ограничителем звук идёт через него, без него — через master; между ними короткий плавный переход.
+    // Новый ограничитель первые миллисекунды молчит (он смотрит вперёд), поэтому переход начинается чуть позже.
+    const from = lim ? Math.max(t, lim.ready) : t;
+    if (!g.solo) g.master.gain.setTargetAtTime(lim && boost ? 0 : v, from, 0.015);
     if (lim) {
       lim.vol.gain.setTargetAtTime(v, t, 0.015);
-      lim.out.gain.setTargetAtTime(boost ? dbToLin(-autoMakeup(LIM_TH, LIM_RATIO)) : 0, t, 0.015);
+      lim.out.gain.setTargetAtTime(boost ? dbToLin(-autoMakeup(LIM_TH, LIM_RATIO)) : 0, from, 0.015);
     }
   } else if (el) el.volume = clamp(getVol(), 0, 1);
 }
@@ -186,7 +196,7 @@ const reverbNow = () => (trackFx ? clamp(trackFx.reverb || 0, 0, 1) : 0);
 export function applyReverb() {
   if (!g) return;
   route();
-  const r = reverbNow(), t = FX.ctx.currentTime, n = g.st.reverb;
+  const r = reverbNow(), t = soon(), n = g.st.reverb;
   if (!n) return;
   n.dry.gain.setTargetAtTime(1 - r * 0.35, t, 0.05);
   n.wet.gain.setTargetAtTime(r * 0.9, t, 0.05);
@@ -228,13 +238,16 @@ export function sourceNow() {
 export function applySpace() {
   if (!g) { if (spaceActive()) ensure(); return; }
   route();
-  const s = spaceState(), { width, echo, orbit: sp } = g.st, t = FX.ctx.currentTime;
+  const s = spaceState(), { width, echo, orbit: sp } = g.st, t = soon();
   const set = (p, v) => p.setTargetAtTime(v, t, 0.06);
   if (width) {
     const k = 1 + s.width * 1.6;  // во сколько раз усилены бока
     set(width.LL.gain, (1 + k) / 2); set(width.RR.gain, (1 + k) / 2); set(width.RL.gain, (1 - k) / 2); set(width.LR.gain, (1 - k) / 2);
   }
-  if (echo) { set(echo.delay.delayTime, s.echoTime); set(echo.wet.gain, s.echo * 0.7); set(echo.fb.gain, s.echo > 0 ? 0.22 + s.echo * 0.38 : 0); }
+  if (echo) {
+    if (s.echo > 0.005) set(echo.delay.delayTime, s.echoTime);  // затихающее эхо не перестраиваем: скачок времени слышен
+    set(echo.feed.gain, 1); set(echo.wet.gain, s.echo * 0.7); set(echo.fb.gain, s.echo > 0 ? 0.22 + s.echo * 0.38 : 0);
+  }
   if (!sp) return;
   const orbiting = s.orbit > 0.005, placed = s.place && !orbiting, f = 1 / s.orbitSec;
   if (orbiting && !sp.orb) spin(sp, f);
@@ -293,11 +306,11 @@ function make(name) {
     return { in: [up], out, LL, RL, RR, LR };
   }
   if (name === 'echo') {
-    const out = G(), delay = ctx.createDelay(1.2), fb = G(0), damp = ctx.createBiquadFilter(), wet = G(0);
+    const out = G(), feed = G(0), delay = ctx.createDelay(1.2), fb = G(0), damp = ctx.createBiquadFilter(), wet = G(0);
     delay.delayTime.value = spaceState().echoTime;
     damp.type = 'lowpass'; damp.frequency.value = 3800;
-    delay.connect(damp); damp.connect(fb); fb.connect(delay); delay.connect(wet); wet.connect(out);
-    return { in: [out, delay], out, delay, fb, wet };
+    feed.connect(delay); delay.connect(damp); damp.connect(fb); fb.connect(delay); delay.connect(wet); wet.connect(out);
+    return { in: [out, feed], out, feed, delay, fb, wet };  // feed открывается плавно, иначе эхо повторит щелчок включения
   }
   if (name === 'orbit') {
     const out = G(), dry = G(1), wet = G(0), pan = ctx.createStereoPanner(), panDepth = G(0), gx = G(0), gz = G(0);
@@ -310,7 +323,7 @@ function make(name) {
   const vol = G(clamp(getVol(), 0, 1)), lim = ctx.createDynamicsCompressor(), out = G(0);
   lim.threshold.value = LIM_TH; lim.knee.value = 0; lim.ratio.value = LIM_RATIO; lim.attack.value = 0.002; lim.release.value = 0.15;
   vol.connect(lim); lim.connect(out);
-  return { in: [vol], out, vol };
+  return { in: [vol], out, vol, ready: ctx.currentTime + 0.03 };
 }
 
 // Генераторы круга: синус и косинус. Нужны, только когда источник движется, для неподвижной точки их нет.
@@ -367,10 +380,15 @@ function route() {
 }
 
 // Соединить ступени по порядку. Меняются только отличия от прошлого раза, остальные соединения не трогаем.
+// Chrome применяет каждое соединение отдельно, и звук может попасть между двумя вызовами. Поэтому новый путь сначала
+// собирается без входа, а потом каждый работающий узел переключается двумя вызовами подряд: новый путь, старый путь.
+// Первым в списке входов ступени стоит основной звук, остальные входы в этот момент ещё заглушены.
 function link() {
   if (!g) return;
   const want = [], add = (a, list) => { for (const b of list) want.push([a, b]); };
-  let q = g.src, mix = q;
+  let q = g.src;
+  if (g.input) { add(q, [g.input]); q = g.input; }
+  let mix = q;
   for (const k of ORDER) {
     if (k === 'width') mix = q;  // осциллограф смотрит на звук до «пространства»
     const s = g.st[k];
@@ -384,8 +402,14 @@ function link() {
     if (g.scope) add(mix, [g.scope.mono, g.scope.up]);
   }
   const has = (list, [a, b]) => list.some((x) => x[0] === a && x[1] === b), old = g.links;
-  for (const l of want) if (!has(old, l)) l[0].connect(l[1]);
-  for (const l of old) if (!has(want, l)) { try { l[0].disconnect(l[1]); } catch (e) { /* уже отключён */ } }
+  const fresh = want.filter((l) => !has(old, l)), gone = old.filter((l) => !has(want, l)), live = new Set(old.map((l) => l[0]));
+  const on = (l) => l[0].connect(l[1]), off = (l) => { try { l[0].disconnect(l[1]); } catch (e) { /* уже отключён */ } };
+  fresh.filter((l) => !live.has(l[0])).reverse().forEach(on);
+  for (const a of live) {
+    const [main, ...rest] = fresh.filter((l) => l[0] === a), stale = gone.filter((l) => l[0] === a);
+    if (main) on(main);
+    stale.forEach(off); rest.forEach(on);
+  }
   g.links = want;
 }
 document.addEventListener('visibilitychange', link);
@@ -428,7 +452,7 @@ async function build() {
     src = ctx.createMediaElementSource(el);
     FX.ctx = ctx; FX.an = mk.an;
     // st — включённые ступени, links — соединения между ними, solo — звук идёт только через ограничитель
-    g = { ...mk, src, st: {}, links: [], solo: false, settle: 0, scope: null };
+    g = { ...mk, src, st: {}, links: [], solo: false, settle: 0, scope: null, input: null };
     FX.state = 'ready'; FX.error = '';
     ctx.onstatechange = () => { if (ctx.state === 'suspended') ctx.resume().catch(() => {}); bus.emit('fx-state'); };
     applyEq(); applyReverb(); applySpace();
@@ -492,8 +516,16 @@ export function sync() {
   else if (eqActive() || spaceActive()) ensure();
 }
 
-// Для проверок и диагностики: какие ступени сейчас в цепи, сколько соединений и громкость на выходе
+// Для проверок и диагностики: какие ступени сейчас в цепи и что на них стоит. У ступени, которой нет, значения нейтральные.
 export function probe() {
   if (!g) return { state: FX.state };
-  return { state: FX.state, stages: [...ORDER, 'lim'].filter((k) => g.st[k]), links: g.links.length, solo: g.solo, scope: !!g.scope, master: +g.master.gain.value.toFixed(4), ctx: FX.ctx.state };
+  const { pre, bass, reverb, width, echo, orbit, lim } = g.st, v = (p, off, k = 3) => (p ? +p.value.toFixed(k) : off), pos = orbit && g.panner.positionX;
+  return {
+    state: FX.state, ctx: FX.ctx.state, scope: !!g.scope, stages: [...ORDER, 'lim'].filter((k) => g.st[k]), links: g.links.length, solo: g.solo,
+    gains: BANDS.map((_, i) => v(g.st['f' + i]?.out.gain, 0, 2)), pre: v(pre?.out.gain, 1), limRatio: lim ? LIM_RATIO : 1,
+    bass: v(bass?.shelf.gain, 0, 2), sub: v(bass?.sub.gain, 0, 2), split: v(bass?.full.gain, 1, 2) === 0, low: v(bass?.lowOut.gain, 0, 2),
+    wet: v(reverb?.wet.gain, 0), dry: v(reverb?.dry.gain, 1), wetOn: !!reverb, master: v(lim && boosted() ? lim.vol.gain : g.master.gain, 0, 4),
+    space: { side: v(width?.LL.gain, 1), echo: v(echo?.wet.gain, 0), echoTime: v(echo?.delay.delayTime, 0), orbit: v(orbit?.wet.gain, 0), dry: v(orbit?.dry.gain, 1), hrtf: !!orbit,
+      orbitHz: orbit?.orb ? v(orbit.lfoS.frequency, 0, 4) : 0, radius: v(orbit?.gx.gain, 0), px: pos ? v(g.panner.positionX, 0) : null, pz: pos ? v(g.panner.positionZ, 0) : null },
+  };
 }
