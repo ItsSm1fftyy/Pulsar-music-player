@@ -303,6 +303,7 @@ document.addEventListener('click', (e) => { if (e.target.closest && e.target.clo
 let level = 0, fading = 0;
 
 function render() {
+  if (document.hidden) return false;  // в фоне рисовать некому
   const s = current();
   // кольцо рисуется вокруг обложки; в видах с карточками обложки нет — вместо кольца столбцы
   const mode = s.viz === 'ring' && s.npLayout !== 'classic' ? 'bars' : s.viz;

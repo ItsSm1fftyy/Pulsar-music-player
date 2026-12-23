@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo;
 import android.graphics.drawable.Icon;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.PowerManager;
 import android.util.Log;
 
 /**
@@ -25,11 +26,27 @@ public class PlaybackService extends Service {
 
     private static PlaybackService running;
     private static boolean foreground;
+    private static PowerManager.WakeLock awake;
+
+    /**
+     * Пока играет музыка, процессор не засыпает при выключенном экране: звук считает страница, и следующий трек
+     * включает тоже она. На паузе и при остановке отпускаем, чтобы не тратить батарею.
+     */
+    private static void keepAwake(Context ctx, boolean on) {
+        if (awake == null) {
+            if (!on) return;
+            awake = ctx.getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "VelvetNeedle:playback");
+            awake.setReferenceCounted(false);
+        }
+        if (on && !awake.isHeld()) awake.acquire();
+        else if (!on && awake.isHeld()) awake.release();
+    }
 
     /** Обновить уведомление; запустить службу, если музыка заиграла. */
     static void refresh(Context ctx, boolean playing) {
         Notification n = build(ctx, playing);
         if (n == null) return;
+        keepAwake(ctx, playing);
         if (playing && (running == null || !foreground)) {
             try {
                 ctx.startForegroundService(new Intent(ctx, PlaybackService.class));
@@ -45,6 +62,7 @@ public class PlaybackService extends Service {
     }
 
     static void shutdown(Context ctx) {
+        keepAwake(ctx, false);
         if (running != null) {
             running.stopForeground(STOP_FOREGROUND_REMOVE);
             running.stopSelf();
