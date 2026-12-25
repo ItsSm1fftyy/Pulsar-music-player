@@ -9,14 +9,21 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.graphics.drawable.Icon;
+import android.media.AudioManager;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.util.Log;
 
 /**
  * Служба воспроизведения: пока музыка играет, она «на переднем плане» с уведомлением,
  * и Android не закрывает приложение в фоне. На паузе уведомление остаётся, но его можно смахнуть.
+ *
+ * Пауза бывает и не по кнопке: между треками, на время звонка или голосового сообщения. Потом музыка продолжается сама,
+ * уже из фона, а запустить службу заново оттуда Android не даёт. Без службы он (с Android 17) молча глушит звук:
+ * трек «идёт», но его не слышно. Поэтому на паузе служба остаётся ещё KEEP_SERVICE_MS.
  */
 public class PlaybackService extends Service {
 
@@ -28,9 +35,36 @@ public class PlaybackService extends Service {
     private static boolean foreground;
     private static PowerManager.WakeLock awake;
 
+    private static final long KEEP_SERVICE_MS = 10 * 60_000;
+    private static final long KEEP_AWAKE_MS = 10_000;   // между треками процессор тоже не должен уснуть
+    // всё, что касается службы, — в главном потоке: команды страницы приходят из другого
+    private static final Handler main = new Handler(Looper.getMainLooper());
+    private static final Runnable letSleep = () -> { if (awake != null && awake.isHeld()) awake.release(); };
+    private static final Runnable leave = PlaybackService::leaveForeground;
+
+    private static void onMain(Runnable r) {
+        if (Looper.myLooper() == Looper.getMainLooper()) r.run(); else main.post(r);
+    }
+
+    /** Пауза затянулась: дальше держать службу незачем. Во время звонка ждём, музыка после него продолжится сама. */
+    private static void leaveForeground() {
+        if (running == null || !foreground) return;
+        if (running.getSystemService(AudioManager.class).getMode() != AudioManager.MODE_NORMAL) {
+            main.postDelayed(leave, KEEP_SERVICE_MS);
+            return;
+        }
+        running.stopForeground(STOP_FOREGROUND_DETACH);
+        foreground = false;
+    }
+
+    private static void keepService(boolean playing) {
+        main.removeCallbacks(leave);
+        if (!playing && foreground) main.postDelayed(leave, KEEP_SERVICE_MS);
+    }
+
     /**
      * Пока играет музыка, процессор не засыпает при выключенном экране: звук считает страница, и следующий трек
-     * включает тоже она. На паузе и при остановке отпускаем, чтобы не тратить батарею.
+     * включает тоже она. На паузе (через KEEP_AWAKE_MS) и при остановке отпускаем, чтобы не тратить батарею.
      */
     private static void keepAwake(Context ctx, boolean on) {
         if (awake == null) {
@@ -38,12 +72,15 @@ public class PlaybackService extends Service {
             awake = ctx.getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "VelvetNeedle:playback");
             awake.setReferenceCounted(false);
         }
-        if (on && !awake.isHeld()) awake.acquire();
-        else if (!on && awake.isHeld()) awake.release();
+        main.removeCallbacks(letSleep);
+        if (!on) main.postDelayed(letSleep, KEEP_AWAKE_MS);
+        else if (!awake.isHeld()) awake.acquire();
     }
 
     /** Обновить уведомление; запустить службу, если музыка заиграла. */
-    static void refresh(Context ctx, boolean playing) {
+    static void refresh(Context ctx, boolean playing) { onMain(() -> show(ctx, playing)); }
+
+    private static void show(Context ctx, boolean playing) {
         Notification n = build(ctx, playing);
         if (n == null) return;
         keepAwake(ctx, playing);
@@ -52,17 +89,20 @@ public class PlaybackService extends Service {
                 ctx.startForegroundService(new Intent(ctx, PlaybackService.class));
             } catch (Exception e) {   // Android запрещает запуск из фона: просто показываем уведомление
                 Log.w("Velvet Needle", "foreground service not started", e);
+                // звука всё равно не будет: честная пауза, а с кнопки в уведомлении музыка включится как обычно
+                if (Build.VERSION.SDK_INT >= 37) PulsarMediaPlugin.get().send("pause", -1);
             }
         }
-        if (running != null && foreground && !playing) {
-            running.stopForeground(STOP_FOREGROUND_DETACH);
-            foreground = false;
-        }
+        keepService(playing);
         ctx.getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, n);
     }
 
-    static void shutdown(Context ctx) {
-        keepAwake(ctx, false);
+    static void shutdown(Context ctx) { onMain(() -> close(ctx)); }
+
+    private static void close(Context ctx) {
+        main.removeCallbacks(leave);
+        main.removeCallbacks(letSleep);
+        letSleep.run();
         if (running != null) {
             running.stopForeground(STOP_FOREGROUND_REMOVE);
             running.stopSelf();
@@ -90,10 +130,7 @@ public class PlaybackService extends Service {
         }
         startAsForeground(n);
         PulsarMediaPlugin p = PulsarMediaPlugin.get();
-        if (p != null && !p.playing()) {   // успели нажать паузу, пока служба запускалась
-            stopForeground(STOP_FOREGROUND_DETACH);
-            foreground = false;
-        }
+        keepService(p == null || p.playing());   // могли нажать паузу, пока служба запускалась
         return START_NOT_STICKY;
     }
 
