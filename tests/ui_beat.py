@@ -13,7 +13,7 @@ import mock_services as ms
 fix = ms.make_fixtures(os.path.join(tmp, "fix"))
 base, _ = ms.start()
 os.environ.update(PULSAR_DATA=os.path.join(tmp, "data"), PULSAR_SC_SITE=base, PULSAR_SC_API=base, PULSAR_LRC=base, PULSAR_NETEASE=base, PULSAR_OVH=base,
-                  PULSAR_YTDLP="%s %s" % (sys.executable, os.path.join(ROOT, "tests", "fake_ytdlp.py")), FAKE_TONE=KICK, FAKE_CLIP=fix["clip"])
+                  PULSAR_YTDLP='"%s" "%s"' % (sys.executable, os.path.join(ROOT, "tests", "fake_ytdlp.py")), FAKE_TONE=KICK, FAKE_CLIP=fix["clip"])
 ms.FIX["tone"] = KICK
 from pulsar import app
 FAILS = []

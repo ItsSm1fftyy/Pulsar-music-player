@@ -19,7 +19,7 @@ import mock_services as ms  # noqa: E402
 fix = ms.make_fixtures(os.path.join(tmp, "fix"))
 base, _mock = ms.start()
 os.environ.update(PULSAR_DATA=os.path.join(tmp, "data"), PULSAR_SC_SITE=base, PULSAR_SC_API=base, PULSAR_LRC=base, PULSAR_NETEASE=base, PULSAR_OVH=base,
-                  PULSAR_YTDLP="%s %s" % (sys.executable, os.path.join(ROOT, "tests", "fake_ytdlp.py")),
+                  PULSAR_YTDLP='"%s" "%s"' % (sys.executable, os.path.join(ROOT, "tests", "fake_ytdlp.py")),
                   FAKE_TONE=fix["tone"], FAKE_CLIP=fix["clip"])
 
 from pulsar import app, config, tags  # noqa: E402
