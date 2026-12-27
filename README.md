@@ -2,9 +2,9 @@
 
 ![Velvet Needle на компьютере и на телефоне](docs/hero.jpg)
 
-Музыкальный плеер для своих файлов и SoundCloud. Вся музыка в одной библиотеке, тексты песен идут слово за словом, плейлисты импортируются целиком. Без аккаунта и рекламы, музыка хранится у вас.
+Музыкальный плеер для своих файлов, SoundCloud, YouTube Music и плейлистов из Spotify. Вся музыка в одной библиотеке, тексты песен идут слово за словом, плейлисты импортируются целиком. Без аккаунта и рекламы, музыка хранится у вас.
 
-*A music player for your own files and SoundCloud: one library, word-by-word synced lyrics, whole-playlist import, equalizer and listening stats. Windows, macOS, Linux and Android. The interface is available in English, German, Spanish, Ukrainian and Russian. Open source, MIT license.*
+*A music player for your own files, SoundCloud, YouTube Music and Spotify playlists: one library, word-by-word synced lyrics, whole-playlist import, equalizer and listening stats. Windows, macOS, Linux and Android. The interface is available in English, German, Spanish, Ukrainian and Russian. Open source, MIT license.*
 
 ## Скачать
 
@@ -68,6 +68,15 @@ Windows может показать синее окно «Система Windows
 
 Поиск треков и исполнителей, профили с альбомами, плейлистами, репостами и лайками. Ссылку на плейлист, альбом или лайки плеер импортирует целиком, порядок треков сохраняется.
 
+### YouTube Music и Spotify
+
+В поиске и в импорте плейлистов можно выбрать, откуда брать музыку: SoundCloud, Spotify или YT Music. Аккаунт не нужен.
+
+- **YT Music:** поиск треков и плейлистов, ссылки на треки, альбомы и плейлисты.
+- **Spotify:** только по ссылке на трек, альбом или плейлист. Без входа видны первые 100 треков плейлиста.
+
+Звук плеер ищет на SoundCloud: тот же исполнитель, название и длина. Если трека там нет или доступен только фрагмент, на компьютере он берётся с YouTube, для этого нужен `yt-dlp` (плеер предложит его поставить). На телефоне такие треки помечаются. Из импорта ничего не пропадает молча: чего не нашлось, перечислено внизу плейлиста.
+
 ### Свой вид
 
 ![Светлая тема](docs/light.jpg)
@@ -105,6 +114,7 @@ Windows может показать синее окно «Система Windows
 
 ```
 python tests/test_integration.py   # сервер целиком, на заглушках SoundCloud и LRCLIB
+python tests/test_sources.py       # YouTube Music и Spotify: ссылки, подбор звука, импорт
 python tests/test_formats.py       # починка файлов и повторное скачивание
 python tests/test_robust.py        # испорченные данные, обрывы загрузок, странные запросы
 python tests/test_launcher.py      # выбор браузера
@@ -124,6 +134,6 @@ Velvet Needle распространяется по лицензии [MIT](LICEN
 
 ## О правах
 
-Скачивайте то, что вам разрешено слушать, и поддерживайте исполнителей. Загрузка с SoundCloud может нарушать правила сервиса или права авторов, ответственность за использование лежит на вас.
+Скачивайте то, что вам разрешено слушать, и поддерживайте исполнителей. Загрузка с SoundCloud и YouTube может нарушать правила сервиса или права авторов, ответственность за использование лежит на вас.
 
 Исполнители, треки и обложки на картинках придуманы.

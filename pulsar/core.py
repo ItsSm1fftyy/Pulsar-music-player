@@ -5,7 +5,7 @@ import shutil
 import threading
 import time
 
-from . import discover, config, i18n, lyrics, sc, tags, ytdlp
+from . import discover, config, ext, i18n, lyrics, sc, tags, ytdlp
 
 
 def sanitize(name, limit=110):
@@ -228,13 +228,37 @@ class Library:
                 raise sc.SCError("%s. %s" % (first, ytdlp.HINT))
             return ytdlp.search(q, limit, offset)
 
-    def sc_search(self, q, limit=24, offset=0):
+    def view_all(self, rows):
+        """Найденные треки для интерфейса: lib — номер трека, если он уже в библиотеке."""
         out = []
-        for n in self.sc_search_raw(q, limit, offset):
+        for n in rows:
             v = sc.public_view(n)
             dupe = self.db.find_dupe(n.get("sc_id") or None, n.get("url") or None)
             v["lib"] = dupe["id"] if dupe else None
             out.append(v)
+        return out
+
+    def sc_search(self, q, limit=24, offset=0):
+        return self.view_all(self.sc_search_raw(q, limit, offset))
+
+    def ext_check(self, keys):
+        """Есть ли звук у треков из других каталогов: {ключ: {'none', 'sc', 'lib', 'cover'}}. Что не удалось проверить, того в ответе нет.
+        У треков в плейлисте Spotify обложек нет, поэтому показываем обложку найденного трека."""
+        rows = []
+        for k in keys:
+            try:
+                rows.append(ext.meta(k))
+            except sc.SCError:
+                pass
+        state, out = ext.resolve_all(rows), {}
+        for n in rows:
+            r = state.get(n["sc_id"], 0)
+            if r == 0:
+                continue
+            real = r["info"]["sc_id"] if r and r["via"] == "sc" else None
+            dupe = self.db.find_dupe(real, n["url"])
+            cover = "" if n.get("cover_url") or not r else sc.public_view(r["info"] if r["via"] == "sc" else r["to"])["cover"]
+            out[n["sc_id"]] = {"none": not r, "sc": real, "lib": dupe["id"] if dupe else None, "cover": cover}
         return out
 
     def sc_expand(self, url):
@@ -244,8 +268,10 @@ class Library:
         if url in self._expand_cache:
             return self._expand_cache[url][1]
         try:
-            res = sc.expand(url)
+            res = ext.expand(url) if ext.source_of(url) else sc.expand(url)
         except sc.SCError as first:
+            if ext.source_of(url):
+                raise
             if not ytdlp.available():
                 raise sc.SCError("%s. %s" % (first, ytdlp.HINT))
             res = ytdlp.expand(url)
@@ -269,37 +295,66 @@ class Library:
             tracks = res["tracks"]
             if not tracks:
                 raise ValueError("В плейлисте нет доступных треков")
-            if playlist_id is not None:
-                if not self.db.one("SELECT id FROM playlists WHERE id=?", (playlist_id,)):
-                    raise ValueError("Плейлист не найден")
-                pid = playlist_id
-            else:
+            if playlist_id is not None and not self.db.one("SELECT id FROM playlists WHERE id=?", (playlist_id,)):
+                raise ValueError("Плейлист не найден")
+            job.title = "Импорт: %s" % (name or res["title"])[:60]
+            lost = self._ext_missing(job, tracks) if ext.source_of(url) else {}
+            if job.cancelled():
+                return None
+            if len(lost) == len(tracks) and playlist_id is None:
+                raise ValueError("Ни один трек из этого плейлиста не нашёлся на SoundCloud")
+            pid = playlist_id
+            if pid is None:
                 pid = self.db.add_playlist((name or res["title"]).strip() or i18n.tr("Плейлист SoundCloud"), url)
-            job.meta["playlist"] = pid
+            if ext.source_of(url):
+                self.db.set_missing(pid, [{"title": n["title"], "artist": n["artist"], "url": n["url"]} for n in tracks if n["sc_id"] in lost])
+            job.meta["playlist"], job.meta["missing"] = pid, len(lost)
+            put = 0
             for i, n in enumerate(tracks):
                 if job.cancelled():
                     break
+                if n["sc_id"] in lost:
+                    continue
+                put += 1
                 job.progress = (i + 1) / len(tracks)
                 job.stage = "В очередь: %d из %d" % (i + 1, len(tracks))
                 self.enqueue_sc(n, pid, None if playlist_id is not None else i)
-            job.stage = "Поставлено в загрузку: %d" % len(tracks)
+            job.stage = "Поставлено в загрузку: %d. Не нашлось: %d" % (put, len(lost)) if lost else "Поставлено в загрузку: %d" % put
             return pid
-        return self.jobs.add("import", "Импорт: %s" % url.split("soundcloud.com/")[-1][:60], run)
+        return self.jobs.add("import", "Импорт: %s" % re.sub(r"^https?://(www\.)?(soundcloud\.com/)?", "", url)[:60], run)
+
+    def _ext_missing(self, job, tracks):
+        """Плейлист из другого каталога: ищет звук каждому треку. Возвращает ключи тех, которых нигде нет."""
+        todo = [n for n in tracks if not self.db.find_dupe(None, n["url"])]
+
+        def step(i):
+            job.progress = i / len(todo)
+            job.stage = "Ищу треки: %d из %d" % (i, len(todo))
+        state = ext.resolve_all(todo, step, job.cancelled)
+        return {k for k, r in state.items() if r is None}
 
     def redownload(self, tid):
-        """Файл трека пропал или испорчен: скачать его заново из SoundCloud и подменить в той же записи
+        """Файл трека пропал или испорчен: скачать его заново оттуда же и подменить в той же записи
         (лайки, плейлисты, прослушивания и текст остаются)."""
         tr = self.db.track(tid)
-        if not tr or not tr["sc_id"]:
-            raise sc.SCError("Трек не из SoundCloud — скачать заново нельзя")
-        info = {"sc_id": tr["sc_id"], "url": tr["sc_url"] or "", "title": tr["title"], "artist": tr["artist"] or "", "album": tr["album"] or ""}
+        src = (ext.key_of(tr["sc_url"]) or tr["sc_id"]) if tr else None
+        if not src:
+            raise sc.SCError("Это ваш файл, скачать его заново неоткуда")
+        info = {"sc_id": src, "duration": tr["duration"], "url": tr["sc_url"] or "", "title": tr["title"], "artist": tr["artist"] or "", "album": tr["album"] or ""}
 
         def run(job):
             return self.add_sc(job, info, replace=tid)
-        return self.jobs.add("download", "Заново: %s" % tr["title"], run, sc_id=tr["sc_id"])
+        return self.jobs.add("download", "Заново: %s" % tr["title"], run, sc_id=src)
 
     def add_sc(self, job, info, playlist_id=None, pos=None, replace=None):
-        dupe = None if replace else self.db.find_dupe(info.get("sc_id") or None, info.get("url") or None)
+        def known(sc_id, url):
+            return None if replace else self.db.find_dupe(sc_id or None, url or None)
+        key = info["sc_id"] if ext.is_key(info.get("sc_id")) else None  # трек из YouTube Music или Spotify
+        dupe = known(None if key else info.get("sc_id"), ext.page_url(key) if key else info.get("url"))
+        if key and not dupe:
+            job.stage = "Ищу, откуда скачать"
+            info = ext.audio_info(info)
+            dupe = known(info["sc_id"], None)
         if dupe:
             if playlist_id is not None:
                 self.db.playlist_add(playlist_id, dupe["id"], pos)
@@ -313,7 +368,7 @@ class Library:
             try:  # свежие метаданные и токен доступа: данные из очереди могли устареть
                 fresh = sc.norm_track(sc.api("/tracks/%s" % info["sc_id"]))
                 for k in ("album", "policy", "auth", "transcodings", "uploader"):
-                    info[k] = fresh[k] or info.get(k)
+                    info[k] = (key and k == "album" and info.get(k)) or fresh[k] or info.get(k)
                 for k in ("duration", "cover_url", "url", "artist"):
                     info[k] = info.get(k) or fresh[k]
             except sc.SCError:
@@ -333,7 +388,7 @@ class Library:
 
         title, artist = info["title"], info.get("artist") or ""
         stem = sanitize("%s - %s" % (artist, title) if artist else title)
-        tag = info.get("sc_id") or str(int(time.time()))
+        tag = key or info.get("sc_id") or str(int(time.time()))
         dest = os.path.join(config.MUSIC, "%s [%s].mp3" % (stem, tag))
         part = dest + ".part"
         id3 = tags.build_id3(title, artist, info.get("album", ""), cover_big)
@@ -343,14 +398,15 @@ class Library:
         def prog(f):
             job.progress = f
         used_fallback = False
-        kind = discover.preview_kind(info.get("sc_id"))
+        heard = next((x for x in (key, info.get("sc_id")) if discover.preview_kind(x)), None)
+        kind = discover.preview_kind(heard)
         if kind and kind != "mp3":
             # трек уже слушали, и SoundCloud отдал его не в mp3: копируем как есть, без mp3-тега
             # (тег перед AAC делает файл нечитаемым для браузера), название и обложка всё равно в библиотеке
             dest = unique_path(config.MUSIC, "%s [%s].%s" % (stem, tag, kind))
             part = dest + ".part"
             with open(part, "wb") as out:
-                ok = discover.take_preview(info.get("sc_id"), out)
+                ok = discover.take_preview(heard, out)
             if ok:
                 job.stage = "Из прослушанного"
             else:  # кэш успели почистить: качаем как обычно
@@ -361,12 +417,12 @@ class Library:
         try:
             if kind and kind != "mp3":
                 pass  # уже скопирован выше
-            elif not info.get("transcodings") and not info.get("sc_id"):
+            elif not info.get("transcodings") and not info.get("sc_id") and not heard:
                 raise sc.SCError("нет данных о потоке")
             else:
                 with open(part, "wb") as out:  # трек уже слушали без скачивания: файл есть в кэше
                     out.write(id3)
-                    cached = discover.take_preview(info.get("sc_id"), out)
+                    cached = discover.take_preview(heard, out)
                 if cached:
                     job.stage = "Из прослушанного"
                 else:
@@ -378,13 +434,13 @@ class Library:
             self._rm(part)
             if not ytdlp.available() or not info.get("url"):
                 raise sc.SCError("%s. %s" % (e, ytdlp.HINT))
-            job.stage = "Запасной способ (yt-dlp)"
+            job.stage = "Скачиваю с YouTube" if info.get("via") == "yt" else "Запасной способ (yt-dlp)"
             job.progress = None
             work = os.path.join(config.TMP, "job%d" % job.id)
             try:
-                res = ytdlp.download(info["url"], work, job.cancelled)
-                ext = os.path.splitext(res["path"])[1] or ".mp3"
-                dest = unique_path(config.MUSIC, "%s [%s]%s" % (stem, tag, ext))
+                res = ytdlp.download(info.get("dl_url") or info["url"], work, job.cancelled)
+                suffix = os.path.splitext(res["path"])[1] or ".mp3"
+                dest = unique_path(config.MUSIC, "%s [%s]%s" % (stem, tag, suffix))
                 shutil.move(res["path"], dest)
                 used_fallback = True
                 if not artist and res.get("artist"):
@@ -400,7 +456,7 @@ class Library:
         if not dur or info.get("policy") == "SNIP" or dest.lower().endswith(".m4a"):  # в m4a длина точная
             dur = tags.read_tags(dest)["duration"] or dur
         with self.import_lock:
-            dupe = None if replace else self.db.find_dupe(info.get("sc_id") or None, info.get("url") or None)
+            dupe = known(info.get("sc_id"), info.get("url"))
             if replace:
                 old = self.db.track(replace)
                 self.db.update_track(replace, file=os.path.relpath(dest, config.MUSIC), duration=dur)
@@ -413,7 +469,8 @@ class Library:
                 tid = dupe["id"]
             else:
                 tid = self.db.add_track(title=title, artist=artist, album=info.get("album", ""), duration=dur,
-                                        file=os.path.relpath(dest, config.MUSIC), cover=0, source="soundcloud",
+                                        file=os.path.relpath(dest, config.MUSIC), cover=0,
+                                        source={"yt": "ytmusic", "sp": "spotify"}[key[:2]] if key else "soundcloud",
                                         sc_id=info.get("sc_id") or None, sc_url=info.get("url") or None)
         if not dupe:
             if cover_big:

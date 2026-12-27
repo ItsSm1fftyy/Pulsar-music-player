@@ -31,6 +31,7 @@ class Job:
         return {"id": self.id, "kind": self.kind, "title": i18n.tr_msg(self.title), "state": self.state,
                 "progress": self.progress, "stage": i18n.tr_msg(self.stage), "error": i18n.tr_msg(self.error),
                 "dupe": bool(self.meta.get("dupe")),
+                "missing": self.meta.get("missing") or 0,
                 "playlist": self.meta.get("playlist"), "sc_id": self.meta.get("sc_id"),
                 "track": self.result if isinstance(self.result, int) else None}
 

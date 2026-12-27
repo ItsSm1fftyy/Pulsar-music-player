@@ -34,6 +34,7 @@ function announce(d) {
     if (first) continue;  // старые задачи после перезагрузки страницы не пересказываем
     if (j.state === 'error') toast(`${j.title}: ${j.error}`, 'err', 8000);
     else if (j.state === 'done' && j.kind === 'download' && !j.dupe) okCount += 1;
+    else if (j.state === 'done' && j.kind === 'import' && j.missing) toast(T('{title}: не нашлось {n}. Список внизу плейлиста.', { title: j.title, n: `${j.missing} ${plural(j.missing, 'трек', 'трека', 'треков')}` }), '', 8000);
   }
   first = false;
   if (d.active === 0 && lastActive > 0 && okCount > 0) {
@@ -54,7 +55,7 @@ function paint() {
   const jobs = S.jobs.slice().reverse();
   const act = jobs.filter((j) => j.state === 'queued' || j.state === 'running');
   const rest = jobs.filter((j) => !(j.state === 'queued' || j.state === 'running'));
-  if (!jobs.length) { list.replaceChildren(h('div', { class: 'j-empty' }, T('Здесь появятся загрузки с SoundCloud и поиск текстов.'))); return; }
+  if (!jobs.length) { list.replaceChildren(h('div', { class: 'j-empty' }, T('Здесь появятся загрузки и поиск текстов.'))); return; }
   list.replaceChildren(...[...act, ...rest].slice(0, 60).map((j) => {
     const live = j.state === 'queued' || j.state === 'running';
     const text = j.state === 'error' ? j.error : (STATE[j.state] || j.stage || (j.state === 'done' ? T('Готово') : T('Выполняется')));

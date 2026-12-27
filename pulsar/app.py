@@ -12,7 +12,7 @@ import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import clips, config, core, discover, db as dbmod, i18n, jobs as jobsmod, launcher, lyrics, sc, stats, tags, ytdlp
+from . import clips, config, core, discover, db as dbmod, ext, i18n, jobs as jobsmod, launcher, lyrics, sc, stats, tags, ytdlp
 
 mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("font/woff", ".woff")
@@ -401,7 +401,7 @@ def audio_check(h, tid):
     tr = _track_or_404(tid)
     path = APP.lib.audio_path(tr)
     if not os.path.isfile(path):
-        h.json({"exists": False, "sc": bool(tr["sc_id"])})
+        h.json({"exists": False, "sc": bool(tr["sc_id"] or ext.key_of(tr["sc_url"]))})
         return
     if APP.lib.repair_formats([tr["id"]]):
         h.json({"exists": True, "fixed": True})
@@ -414,7 +414,7 @@ def audio_check(h, tid):
     n = tags._id3_len(head)
     real = tags.sniff_ext(head[n:n + 256] if n and n < len(head) else head)
     h.json({"exists": True, "fixed": False, "size": os.path.getsize(path), "ext": os.path.splitext(path)[1].lstrip(".").lower(),
-            "real": real, "sc": bool(tr["sc_id"])})
+            "real": real, "sc": bool(tr["sc_id"] or ext.key_of(tr["sc_url"]))})
 
 
 @route("POST", r"/api/tracks/(\d+)/redownload")
@@ -800,7 +800,26 @@ def sc_search(h):
         raise ApiError("Пустой запрос")
     limit = max(1, min(50, int(h.q.get("limit", 24))))
     offset = max(0, int(h.q.get("offset", 0)))
-    h.json({"results": APP.lib.sc_search(q, limit, offset)})
+    if h.q.get("src") == "yt":
+        rows, more = ext.yt_search(q, limit, offset)
+        return h.json({"results": APP.lib.view_all(rows), "more": more})
+    rows = APP.lib.sc_search(q, limit, offset)
+    h.json({"results": rows, "more": len(rows) >= limit})
+
+
+@route("GET", r"/api/yt/playlists")
+def yt_playlists(h):
+    q = (h.q.get("q") or "").strip()
+    if not q:
+        raise ApiError("Пустой запрос")
+    h.json({"results": ext.yt_playlists(q)})
+
+
+@route("POST", r"/api/sc/check")
+def sc_check(h):
+    """Для треков YouTube Music и Spotify: найдётся ли звук. Интерфейс спрашивает пачками, пока показывает список."""
+    keys = [k for k in h.json_body().get("ids") or [] if ext.is_key(k)][:25]
+    h.json({"items": APP.lib.ext_check(keys), "ytdlp": ytdlp.available()})
 
 
 @route("GET", r"/api/sc/lookup")
@@ -809,14 +828,9 @@ def sc_lookup(h):
     if not url:
         raise ApiError("Вставьте ссылку")
     res = APP.lib.sc_expand(url)
-    items = []
-    for n in res["tracks"]:
-        v = sc.public_view(n)
-        d = APP.db.find_dupe(n.get("sc_id") or None, n.get("url") or None)
-        v["lib"] = d["id"] if d else None
-        items.append(v)
-    cover = (res.get("cover") or "").replace("-large.", "-t200x200.")
-    h.json({"kind": res["kind"], "title": res["title"], "cover": cover, "count": len(items),
+    items = APP.lib.view_all(res["tracks"])
+    cover = ext.small_cover((res.get("cover") or "").replace("-large.", "-t200x200."))
+    h.json({"kind": res["kind"], "src": ext.source_of(url) or "sc", "note": res.get("note") or "", "title": res["title"], "cover": cover, "count": len(items),
             "known": sum(1 for i in items if i["lib"]), "tracks": items[:200]})
 
 
@@ -831,7 +845,7 @@ def sc_add(h):
             "album": "", "duration": float(d.get("duration") or 0), "cover_url": d.get("cover") or "",
             "url": url, "policy": "SNIP" if d.get("snip") else "", "auth": "", "transcodings": []}
     if d.get("cover"):
-        info["cover_url"] = d["cover"].replace("-t200x200.", "-large.")
+        info["cover_url"] = ext.big_cover(d["cover"].replace("-t200x200.", "-large."))
     job = APP.lib.enqueue_sc(info)
     h.json({"job": job.id})
 
@@ -842,9 +856,10 @@ def sc_quickadd(h):
     q = (d.get("q") or "").strip()
     if not q:
         raise ApiError("Пустой запрос")
-    rows = APP.lib.sc_search_raw(q, 5)
+    yt = d.get("src") == "yt"
+    rows = ext.yt_search(q, 5)[0] if yt else APP.lib.sc_search_raw(q, 5)
     if not rows:
-        raise ApiError("На SoundCloud ничего не найдено по запросу «%s»" % q, 404)
+        raise ApiError(("В YouTube Music ничего не найдено по запросу «%s»" if yt else "На SoundCloud ничего не найдено по запросу «%s»") % q, 404)
     n = rows[0]
     job = APP.lib.enqueue_sc(n)
     h.json({"job": job.id, "title": n["title"], "artist": n["artist"]})
@@ -861,7 +876,7 @@ def sc_import(h):
     h.json({"job": job.id})
 
 
-@route("GET", r"/api/sc/stream/(\d+)")
+@route("GET", r"/api/sc/stream/(\d+|(?:yt|sp)\.[\w-]+)")
 def sc_stream(h, sc_id):
     discover.stream(h, sc_id)
 

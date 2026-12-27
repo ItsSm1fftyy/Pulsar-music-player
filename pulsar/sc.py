@@ -39,14 +39,14 @@ _CID_FILE = os.path.join(config.DATA, "sc_client_id.txt")
 USER_SUB = {"tracks": "tracks", "likes": "likes", "popular-tracks": "toptracks", "reposts": "reposts"}
 
 
-def _open(url, headers=None, timeout=25):
+def _open(url, headers=None, timeout=25, data=None):
     h = dict(_HEADERS)
     if headers:
         h.update(headers)
-    return urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=timeout)
+    return urllib.request.urlopen(urllib.request.Request(url, data=data, headers=h), timeout=timeout)
 
 
-def _retry(fn, tries=3):
+def _retry(fn, tries=3, name="SoundCloud"):
     last = None
     for i in range(tries):
         try:
@@ -59,14 +59,14 @@ def _retry(fn, tries=3):
             last = e
         if i + 1 < tries:
             time.sleep(0.6 * (i + 1))
-    raise SCError("Нет связи с SoundCloud: %s" % (last,))
+    raise SCError("Нет связи с %s: %s" % (name, last))
 
 
-def fetch_text(url, headers=None, limit=6_000_000):
+def fetch_text(url, headers=None, limit=6_000_000, name="SoundCloud"):
     def go():
         with _open(url, headers) as r:
             return r.read(limit).decode("utf-8", "replace")
-    return _retry(go)
+    return _retry(go, name=name)
 
 
 def fetch_bytes(url, limit=8_000_000):
@@ -196,7 +196,7 @@ def public_view(n):
     """Что отдаём интерфейсу: без служебных ссылок на потоки."""
     cover = n.get("cover_url") or ""
     if cover:
-        cover = cover.replace("-large.", "-t200x200.")
+        cover = cover.replace("-large.", "-t200x200.").replace("=w544-h544", "=w226-h226")
     return {"sc_id": n.get("sc_id"), "title": n["title"], "artist": n.get("artist", ""),
             "duration": n.get("duration", 0), "cover": cover, "url": n.get("url", ""),
             "plays": n.get("plays", 0), "snip": n.get("policy") == "SNIP"}
