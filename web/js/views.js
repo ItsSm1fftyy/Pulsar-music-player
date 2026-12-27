@@ -1,11 +1,11 @@
-// Экраны: библиотека, избранное, плейлисты, SoundCloud.
+// Экраны: библиотека, избранное, плейлисты, поиск и импорт.
 import { glide } from './glide.js';
 import { get, post, del, patch } from './api.js';
 import { S, refresh, updateTrack, artistOf } from './store.js';
 import * as player from './player.js';
 import { $, h, icon, fmtTime, fmtTotal, fmtCount, plural, pluralCount, bus, toast, initials, hashColor, MARK } from './util.js';
 import { menu, menuAt, modal, confirmBox, promptBox } from './ui.js';
-import { coverUrl } from './api.js';
+import { coverUrl, YT_SOUND } from './api.js';
 import { startPolling } from './jobs.js';
 import { current } from './theme.js';
 import * as lyrics from './lyrics.js';
@@ -14,6 +14,8 @@ import * as fxpanel from './fxpanel.js';
 import * as browse from './browse.js';
 import { mountRecord } from './record.js';
 import * as remote from './remote.js';
+import * as sources from './sources.js';
+import { linkSource, openLabel } from './sources.js';
 import { t as T, compare } from './i18n.js';
 const fxLabel = (f) => fxpanel.fxLabel(f);
 
@@ -63,7 +65,7 @@ class VList {
     for (let i = a; i <= b; i++) if (!this.pool.has(i)) { const el = this.make(i, rh); this.pool.set(i, el); frag.append(el); }
     this.host.append(frag);
   }
-  destroy() { this.sc.removeEventListener('scroll', this.onScroll); this.ro.disconnect(); this.pool.clear(); }
+  destroy() { cancelAnimationFrame(this.raf); this.sc.removeEventListener('scroll', this.onScroll); this.ro.disconnect(); this.pool.clear(); }
 }
 
 function htmlEl(html) { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstChild; }
@@ -126,7 +128,7 @@ export function trackMenu(t, x, y, route) {
     { label: T('Скорость: speed up, slowed…'), icon: 'speed', run: () => fxpanel.openFxModal(t) },
     t.vol != null ? { label: T('Убрать свою громкость трека'), icon: 'vol', run: () => { player.clearTrackVolume(t); toast(T('У трека снова общая громкость')); } } : null,
     { label: T('Изменить название и исполнителя…'), icon: 'edit', run: () => editTrack(t) });
-  if (t.sc_url) items.push({ label: T('Открыть на SoundCloud'), icon: 'link', run: () => window.open(t.sc_url, '_blank', 'noopener') });
+  if (t.sc_url) items.push({ label: openLabel(t.sc_url), icon: 'link', run: () => window.open(t.sc_url, '_blank', 'noopener') });
   items.push({ sep: true }, { label: T('Удалить из библиотеки…'), icon: 'trash', danger: true, run: () => removeTrack(t) });
   menu(x, y, items);
 }
@@ -214,7 +216,7 @@ export function showList(route) {
     V.list = computeList(route);
     if (home) { home.hidden = !!V.query.trim(); head.classList.toggle('sub', !V.query.trim()); }
     count.textContent = V.query ? T('Найдено: {n}', { n: V.list.length }) : '';
-    if (V.query && !V.list.length) host.replaceChildren(h('div', { class: 'empty' }, h('h2', {}, T('Ничего не нашлось')), h('p', {}, T('В библиотеке нет «{q}».', { q: V.query })), h('div', { class: 'row-btns' }, h('button', { class: 'btn primary', onclick: () => go('sc?q=' + encodeURIComponent(V.query)), html: icon('search') + T('Искать на SoundCloud') }))));
+    if (V.query && !V.list.length) host.replaceChildren(h('div', { class: 'empty' }, h('h2', {}, T('Ничего не нашлось')), h('p', {}, T('В библиотеке нет «{q}».', { q: V.query })), h('div', { class: 'row-btns' }, h('button', { class: 'btn primary', onclick: () => go('sc?q=' + encodeURIComponent(V.query)), html: icon('search') + T('Искать в интернете') }))));
     else { if (host.querySelector('.empty')) host.textContent = ''; vl.setCount(V.list.length); }
   }
   V.rebuild = rebuild;
@@ -252,13 +254,14 @@ function showCollection(route, pl) {
   const acts = h('div', { class: 'col-acts' },
     act('shuffle', T('Перемешать'), () => playAll(true)),
     act('queue', T('Добавить всё в очередь'), () => { V.list.forEach((t) => player.enqueue(t.id)); toast(T('В очереди: {n}', { n: `${V.list.length} ${plural(V.list.length, 'трек', 'трека', 'треков')}` })); }));
+  const from = isPl && pl.sc_url ? sources.NAME[linkSource(pl.sc_url) || 'sc'] : '';
   if (isPl) {
-    if (pl.sc_url) acts.append(act('refresh', T('Обновить из SoundCloud: докачать новые треки'), async () => { try { await post('/api/sc/import', { url: pl.sc_url, playlist_id: pl.id }); startPolling(); toast(T('Проверяю плейлист на SoundCloud…')); } catch (e) { toast(e.message, 'err'); } }));
+    if (pl.sc_url) acts.append(act('refresh', T('Обновить из {name}: докачать новые треки', { name: from }), async () => { try { await post('/api/sc/import', { url: pl.sc_url, playlist_id: pl.id }); startPolling(); toast(T('Проверяю плейлист в {name}…', { name: from })); } catch (e) { toast(e.message, 'err'); } }));
     acts.append(act('edit', T('Переименовать'), async () => { const n = await promptBox(T('Переименовать плейлист'), T('Название'), pl.name); if (!n) return; await patch('/api/playlists/' + pl.id, { name: n }); await refresh(); }),
       act('trash', T('Удалить плейлист'), async () => { if (!(await confirmBox(T('Удалить плейлист?'), T('Плейлист «{name}» будет удалён. Треки останутся в библиотеке.', { name: pl.name }), T('Удалить'), true))) return; await del('/api/playlists/' + pl.id); await refresh(); go('playlists'); }, 'danger'));
   }
   const cover = isPl ? mosaic(pl.tracks, 'col-cover') : h('div', { class: 'col-cover like', html: icon('heart') });
-  const meta = [`${all.length} ${plural(all.length, 'трек', 'трека', 'треков')}`, all.length ? fmtTotal(total) : '', isPl && pl.sc_url ? T('из SoundCloud') : ''].filter(Boolean).join(' · ');
+  const meta = [`${all.length} ${plural(all.length, 'трек', 'трека', 'треков')}`, all.length ? fmtTotal(total) : '', from ? T('из {name}', { name: from }) : ''].filter(Boolean).join(' · ');
   const side = h('aside', { class: 'col-side' },
     h('button', { class: 'col-back', type: 'button', onclick: () => go('playlists'), html: icon('chevron') + T('Назад') }),
     cover, h('h1', {}, isPl ? pl.name : T('Мне нравится')), h('div', { class: 'meta' }, meta),
@@ -267,7 +270,7 @@ function showCollection(route, pl) {
   const count = h('span', { class: 'col-count' });
   const host = h('div', { class: 'vlist col-list' });
   const main = h('section', { class: 'col-main' }, h('div', { class: 'col-head' }, h('h2', {}, T('Треки')), count),
-    all.length ? h('label', { class: 'search col-search', html: icon('search') }, q) : null, all.length ? host : emptyState(route));
+    all.length ? h('label', { class: 'search col-search', html: icon('search') }, q) : null, all.length ? host : emptyState(route), isPl ? lostList(pl) : null);
   page.append(side, main);
   view.append(page);
   V.list = [];
@@ -378,20 +381,29 @@ export function showPlaylists() {
       const r = await post('/api/playlists', { name }); await refresh(); go('pl/' + r.id);
     }, 'new'),
     tile(h('div', { class: 'pl-art like', html: icon('heart') }), T('Мне нравится'), `${favs.length} ${plural(favs.length, 'трек', 'трека', 'треков')}`, () => go('favs'), 'likes'),
-    tile(h('div', { class: 'pl-art plus', html: icon('cloud') }), T('Импорт с SoundCloud'), T('Плейлист, альбом или лайки'), () => importDialog(), 'new'),
+    tile(h('div', { class: 'pl-art plus', html: icon('cloud') }), T('Импорт плейлиста'), T('SoundCloud, Spotify, YT Music'), () => importDialog(), 'new'),
     ...S.playlists.map((p) => tile(mosaic(p.tracks), p.name, `${p.tracks.length} ${plural(p.tracks.length, 'трек', 'трека', 'треков')}`, () => go('pl/' + p.id))));
   view.append(h('div', { class: 'page' }, h('div', { class: 'head' }, h('div', {}, h('h1', {}, T('Плейлисты')),
     h('div', { class: 'meta' }, S.playlists.length ? `${S.playlists.length} ${plural(S.playlists.length, 'плейлист', 'плейлиста', 'плейлистов')}` : T('Своих плейлистов пока нет')))), grid));
 }
 
+// Треки импорта из Spotify или YouTube Music, которым не нашлось звука: видны внизу плейлиста
+function lostList(pl) {
+  const lost = pl.missing || [];
+  if (!lost.length) return null;
+  return h('section', { class: 'pl-lost' }, h('h3', {}, T('Не нашлось: {n}', { n: `${lost.length} ${plural(lost.length, 'трек', 'трека', 'треков')}` })),
+    h('p', {}, YT_SOUND ? T('Этих треков плеер не нашёл ни на SoundCloud, ни на YouTube. Нажмите на трек, чтобы поискать его вручную.') : T('Этих треков нет на SoundCloud. Нажмите на трек, чтобы поискать его вручную.')),
+    ...lost.map((x) => h('button', { type: 'button', onclick: () => go(`sc?src=sc&q=${encodeURIComponent(`${x.artist.split(',')[0]} ${x.title}`.trim())}`) }, h('b', {}, x.title), h('span', {}, x.artist))));
+}
+
 function emptyState(route) {
   const rings = '<div class="rings">' + MARK + '</div>';
   if (route === 'favs') return h('div', { class: 'empty', html: rings + `<h2>${T('Здесь появятся любимые')}</h2><p>${T('Нажмите на сердечко у трека, и он окажется в этом списке.')}</p>` });
-  if (route !== 'library') return h('div', { class: 'empty', html: rings + `<h2>${T('В плейлисте пока пусто')}</h2><p>${T('Если это импорт с SoundCloud, треки появятся здесь по мере загрузки. Свои треки можно добавить через меню ⋯ у любого трека.')}</p>` });
+  if (route !== 'library') return h('div', { class: 'empty', html: rings + `<h2>${T('В плейлисте пока пусто')}</h2><p>${T('Если это импорт, треки появятся здесь по мере загрузки. Свои треки можно добавить через меню ⋯ у любого трека.')}</p>` });
   return h('div', { class: 'empty' }, h('div', { html: rings }), h('h2', {}, T('Здесь пока тихо')),
-    h('p', {}, T('Найдите трек на SoundCloud или перетащите свои файлы в это окно. Обложка и текст подтянутся сами.')),
+    h('p', {}, T('Найдите трек в поиске или перетащите свои файлы в это окно. Обложка и текст подтянутся сами.')),
     h('div', { class: 'row-btns' },
-      h('button', { class: 'btn primary', onclick: () => go('sc'), html: icon('search') + T('Найти на SoundCloud') }),
+      h('button', { class: 'btn primary', onclick: () => go('sc'), html: icon('search') + T('Найти музыку') }),
       h('button', { class: 'btn', onclick: () => $('#file-in').click(), html: icon('upload') + T('Добавить файлы') }),
       h('button', { class: 'btn', onclick: () => importDialog(), html: icon('cloud') + T('Импорт плейлиста') })));
 }
@@ -401,14 +413,20 @@ export function addMenu(btn) {
     { label: T('Файлы…'), icon: 'upload', run: () => $('#file-in').click() },
     { label: T('Папка с музыкой…'), icon: 'folder', run: () => $('#dir-in').click() },
     { sep: true },
-    { label: T('Найти на SoundCloud'), icon: 'search', run: () => go('sc') },
-    { label: T('Импорт плейлиста SoundCloud…'), icon: 'cloud', run: () => importDialog() },
+    { label: T('Найти музыку'), icon: 'search', run: () => go('sc') },
+    { label: T('Импорт плейлиста…'), icon: 'cloud', run: () => importDialog() },
   ]);
 }
 
-// ============================================================ поиск: треки и исполнители SoundCloud
-const SC = { run: 0, paint: () => {}, q: '', results: [], users: [], loading: false, error: '', lookup: null, offset: 0, more: false, url: '', tab: 'all' };
-const isUrl = (s) => /(^https?:\/\/)?([\w-]+\.)?(soundcloud\.com|snd\.sc)\b/i.test(s.trim());
+// ============================================================ поиск: SoundCloud, Spotify (по ссылкам), YouTube Music
+const SC = { run: 0, paint: () => {}, paintMiss: () => {}, q: '', results: [], users: [], lists: [], loading: false, error: '', lookup: null, offset: 0, more: false, url: '', tab: 'all', words: '', back: null, lost: 0, noYt: false };
+const PLACE = { sc: T('Трек, исполнитель или ссылка'), sp: 'https://open.spotify.com/…', yt: T('Трек, плейлист или ссылка') };
+const ABOUT = {
+  sc: T('Треки и исполнители на SoundCloud. Нажмите на трек, чтобы послушать без скачивания. Кнопка со стрелкой скачивает его в библиотеку.'),
+  sp: T('Вставьте ссылку на трек, альбом или плейлист Spotify: «Поделиться» → «Копировать ссылку». Вход не нужен.'),
+  yt: T('Треки и плейлисты YouTube Music. Вход не нужен, ссылки тоже подходят.'),
+};
+const SOUND = YT_SOUND ? T('Звук берётся с SoundCloud, а если трека там нет, то с YouTube.') : T('Звук берётся с SoundCloud. Треки, которых там нет, отмечены.');
 
 function artistCard(u) {
   const c = h('div', { class: 'cover round', style: { '--cv': hashColor(u.id) } });
@@ -417,65 +435,143 @@ function artistCard(u) {
     h('b', {}, u.name), h('span', {}, u.followers ? `${fmtCount(u.followers)} ${pluralCount(u.followers, 'подписчик', 'подписчика', 'подписчиков')}` : T('Исполнитель')));
 }
 
+// Плейлист YouTube Music: плитка в поиске и в окне импорта
+function listTile(p, onclick) {
+  const c = h('div', { class: 'cover tile-cover', style: { '--cv': hashColor(p.url) } });
+  if (p.cover) { const img = new Image(); img.alt = ''; img.loading = 'lazy'; img.referrerPolicy = 'no-referrer'; img.onload = () => img.classList.add('ready'); img.src = p.cover; c.append(img); }
+  c.append(h('span', { class: 'pl-ov', html: icon('list') }));
+  return h('button', { class: 'tile', type: 'button', title: p.title, onclick }, c, h('b', {}, p.title), h('span', {}, p.sub));
+}
+
+// yt-dlp ещё не стоит: без него трекам, которых нет на SoundCloud, звук взять неоткуда
+function ytdlpOffer() {
+  const btn = h('button', { class: 'btn', type: 'button', html: icon('download') + T('Установить yt-dlp'), onclick: async () => {
+    btn.disabled = true;
+    try { await post('/api/ytdlp/install'); startPolling(); toast(T('Устанавливаю yt-dlp, прогресс в «Загрузках»')); } catch (e) { btn.disabled = false; toast(e.message, 'err'); }
+  } });
+  return btn;
+}
+
 export function showSC(params = '') {
   const view = $('#view'); V.vlist && V.vlist.destroy(); V.vlist = null;
   view.textContent = ''; view.scrollTop = 0;
   const qs = new URLSearchParams(params);
+  let src = sources.NAME[qs.get('src')] ? qs.get('src') : linkSource(SC.url) || sources.lastSource();
   const page = h('div', { class: 'page' });
-  const input = h('input', { type: 'text', placeholder: T('Трек, исполнитель или ссылка на SoundCloud'), value: SC.q || SC.url, autocomplete: 'off', spellcheck: 'false', id: 'sc-q' });
+  const input = h('input', { type: 'text', value: SC.q || SC.url || SC.words, autocomplete: 'off', spellcheck: 'false', id: 'sc-q' });
   const form = h('form', { class: 'sc-form', onsubmit: (e) => { e.preventDefault(); run(input.value, e.submitter && e.submitter.dataset.quick === '1'); } },
     h('label', { class: 'search', html: icon('search') }, input),
     h('button', { class: 'btn primary', type: 'submit', html: icon('search') + T('Найти') }),
-    h('button', { class: 'btn', type: 'button', onclick: () => importDialog(input.value), html: icon('cloud') + T('Импорт плейлиста') }));
+    h('button', { class: 'btn', type: 'button', onclick: () => importDialog(input.value, src), html: icon('cloud') + T('Импорт плейлиста') }));
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); run(input.value, true); } });
-  const tabs = h('div', { class: 'seg sc-tabs', role: 'tablist' });
-  for (const [k, l] of [['all', T('Всё')], ['tracks', T('Треки')], ['artists', T('Исполнители')]]) tabs.append(h('button', { type: 'button', dataset: { v: k }, onclick: () => { SC.tab = k; paint(); } }, l));
-  page.append(h('div', { class: 'sc-hero' }, h('h1', {}, T('Поиск')),
-    h('p', {}, T('Треки и исполнители на SoundCloud. Нажмите на трек, чтобы послушать без скачивания. Кнопка со стрелкой скачивает его в библиотеку.')),
-    form, h('div', { class: 'hint', html: T('Enter ищет. {ctrl}+{enter} сразу скачивает лучший результат.', { ctrl: '<kbd>Ctrl</kbd>', enter: '<kbd>Enter</kbd>' }) })));
+  const sw = sources.sourceSwitch(h, src, (s) => { setSrc(s); const text = input.value.trim(); if (text && !linkSource(text)) run(text, false); else { if (text) input.value = ''; reset(); paint(); input.focus(); } });
+  const about = h('p', {}), hint = h('div', { class: 'hint' });
+  const setSrc = (s) => { src = s; sources.rememberSource(s); sw.set(s); paintHead(); };
+  const paintHead = () => {
+    input.placeholder = PLACE[src];
+    about.textContent = src === 'sc' ? ABOUT.sc : `${ABOUT[src]} ${SOUND}`;
+    hint.hidden = src === 'sp';
+    hint.innerHTML = T('Enter ищет. {ctrl}+{enter} сразу скачивает лучший результат.', { ctrl: '<kbd>Ctrl</kbd>', enter: '<kbd>Enter</kbd>' });
+  };
+  paintHead();
+  page.append(h('div', { class: 'sc-hero' }, h('h1', {}, T('Поиск')), sw.box, about, form, hint));
   const out = h('div', { id: 'sc-out' });
   page.append(out); view.append(page);
-  SC.paint = paint;  // ответ мог прийти, когда страницу уже открыли заново: рисуем на той, что видна
+  const missBox = h('div', { class: 'sc-miss' });
+  SC.paintMiss = paintMiss; SC.paint = paint;  // ответ мог прийти, когда страницу уже открыли заново: рисуем на той, что видна
   paint();
-  setTimeout(() => input.focus(), 50);
+  if (!SC.results.length) setTimeout(() => input.focus(), 50);
   const initial = qs.get('q');
-  if (initial && initial !== SC.q) { input.value = initial; run(initial, false); }
+  if (initial && (initial !== SC.q || qs.get('src'))) { input.value = initial; run(initial, false); }
+
+  function reset() {
+    SC.run += 1;
+    Object.assign(SC, { error: '', lookup: null, results: [], users: [], lists: [], loading: false, offset: 0, more: false, q: '', url: '', words: '', lost: 0, noYt: false, back: null });
+  }
+
+  function tabBar(items) {
+    if (!items.some(([k]) => k === SC.tab)) SC.tab = 'all';
+    const tabs = h('div', { class: 'seg sc-tabs', role: 'tablist' });
+    for (const [k, l] of items) tabs.append(h('button', { type: 'button', class: k === SC.tab ? 'on' : '', dataset: { v: k }, onclick: () => { SC.tab = k; paint(); } }, l));
+    return tabs;
+  }
+
+  function paintMiss() {
+    missBox.textContent = '';
+    if (!SC.lost) return;
+    const n = `${SC.lost} ${plural(SC.lost, 'трек', 'трека', 'треков')}`;
+    missBox.append(h('p', {}, !YT_SOUND || SC.noYt ? T('Нет на SoundCloud: {n}.', { n }) + (SC.noYt ? ' ' + T('С yt-dlp плеер возьмёт их с YouTube.') : '') : T('Не нашлось: {n}.', { n })));
+    if (SC.noYt) missBox.append(ytdlpOffer());
+  }
 
   function paint() {
     out.textContent = '';
     if (SC.loading) { out.append(h('div', { class: 'section-title' }, T('Ищу…')), ...Array.from({ length: 6 }, () => h('div', { class: 'skeleton' }))); return; }
+    if (SC.back) out.append(h('button', { class: 'link-btn sc-back', type: 'button', onclick: goBack, html: icon('chevron') + T('К результатам поиска') }));
     if (SC.error) out.append(h('div', { class: 'notice' }, SC.error));
+    if (SC.words) {
+      const other = (s) => h('button', { class: 'btn' + (s === 'yt' ? ' primary' : ''), type: 'button', onclick: () => { setSrc(s); run(SC.words, false); }, html: icon('search') + esc(T('Искать в {name}', { name: sources.NAME[s] })) });
+      out.append(h('div', { class: 'empty' }, h('h2', {}, T('Spotify ищет только по ссылке')), h('p', {}, T('По словам он без аккаунта не ищет. Поищите «{q}» в другом месте:', { q: SC.words })), h('div', { class: 'row-btns' }, other('yt'), other('sc'))));
+      return;
+    }
     if (SC.lookup && SC.lookup.kind !== 'track') {
       const L = SC.lookup;
       out.append(h('div', { class: 'pl-card glass' }, h('div', { html: remoteCover(L.cover, '', 1) }),
-        h('div', {}, h('h3', {}, L.title), h('p', {}, `${L.count} ${plural(L.count, 'трек', 'трека', 'треков')}${L.known ? T(', из них уже в библиотеке: {n}', { n: L.known }) : ''}`),
+        h('div', {}, h('h3', {}, L.title), h('p', {}, `${L.count} ${plural(L.count, 'трек', 'трека', 'треков')}${L.known ? T(', из них уже в библиотеке: {n}', { n: L.known }) : ''}`, L.note ? h('br') : null, L.note || null),
           h('button', { class: 'btn primary', onclick: () => doImport(SC.url, L.title), html: icon('cloud') + T('Импортировать {n}', { n: L.count - L.known || L.count }) }))));
     }
     const rows = SC.lookup ? SC.lookup.tracks : SC.results;
     const showUsers = !SC.lookup && SC.users.length && SC.tab !== 'tracks';
-    const showTracks = SC.lookup || SC.tab !== 'artists';
-    if (!SC.lookup && (SC.results.length || SC.users.length)) {
-      [...tabs.children].forEach((b) => b.classList.toggle('on', b.dataset.v === SC.tab));
-      out.append(tabs);
+    const showLists = !SC.lookup && SC.lists.length && SC.tab !== 'tracks';
+    const showTracks = SC.lookup || (SC.tab !== 'artists' && SC.tab !== 'lists');
+    if (!SC.lookup && (SC.results.length || SC.users.length || SC.lists.length)) {
+      out.append(tabBar(src === 'yt' ? [['all', T('Всё')], ['tracks', T('Треки')], ['lists', T('Плейлисты')]] : [['all', T('Всё')], ['tracks', T('Треки')], ['artists', T('Исполнители')]]));
     }
     if (showUsers) {
       const strip = h('div', { class: SC.tab === 'artists' ? 'artist-grid' : 'scroller artists' }, ...SC.users.map(artistCard));
       out.append(h('div', { class: 'section-title' }, T('Исполнители')), strip);
     }
+    if (showLists) out.append(h('div', { class: 'section-title' }, T('Плейлисты')), h('div', { class: SC.tab === 'lists' ? 'set-grid' : 'scroller tiles' }, ...SC.lists.map((p) => listTile(p, () => openList(p)))));
     if (showTracks && rows.length) {
-      out.append(h('div', { class: 'section-title' }, SC.lookup ? (SC.lookup.kind === 'track' ? T('Трек') : T('Треки в плейлисте')) : T('Треки')));
+      out.append(h('div', { class: 'section-title' }, SC.lookup ? (SC.lookup.kind === 'track' ? T('Трек') : T('Треки в плейлисте')) : T('Треки')), missBox);
+      paintMiss();
       out.append(browse.remoteList(rows));
       if (SC.more && !SC.lookup) out.append(h('div', { style: { marginTop: '1rem' } }, h('button', { class: 'btn', onclick: more, html: icon('down') + T('Показать ещё') })));
-    } else if (SC.q && !SC.error && !SC.lookup && !SC.users.length) out.append(h('div', { class: 'empty' }, h('h2', {}, T('Ничего не найдено')), h('p', {}, T('Попробуйте другое написание, только название или имя исполнителя. Можно вставить прямую ссылку на трек.'))));
+    } else if (SC.q && !SC.error && !SC.lookup && !SC.users.length && !SC.lists.length) out.append(h('div', { class: 'empty' }, h('h2', {}, T('Ничего не найдено')), h('p', {}, T('Попробуйте другое написание, только название или имя исполнителя. Можно вставить прямую ссылку на трек.'))));
   }
 
-  async function run(text, quick) {
+  // плейлист из результатов: открываем его здесь же, а вернуться можно без нового поиска
+  function openList(p) {
+    const back = { src, q: SC.q, results: SC.results, lists: SC.lists, offset: SC.offset, more: SC.more, tab: SC.tab };
+    input.value = p.url;
+    run(p.url, false, back);
+  }
+  function goBack() {
+    const b = SC.back; reset();
+    setSrc(b.src); delete b.src; Object.assign(SC, b); input.value = SC.q;
+    paint(); sound(SC.results);
+  }
+
+  // треки Spotify и YouTube Music: пока список на экране, узнаём, каким из них есть откуда взять звук
+  function sound(rows) {
+    const my = SC.run;
+    remote.check(rows, () => my === SC.run, (d) => {
+      SC.lost = rows.filter((r) => remote.toTrack(r).found === false).length; SC.noYt = YT_SOUND && !d.ytdlp;
+      SC.paintMiss();
+    });
+  }
+
+  async function run(text, quick, back = null) {
     text = text.trim(); if (!text) return;
-    const my = ++SC.run, late = () => my !== SC.run;  // пока искали, запрос поменялся
-    SC.error = ''; SC.lookup = null; SC.results = []; SC.users = []; SC.loading = true; SC.offset = 0; SC.more = false; SC.q = ''; SC.url = '';
+    const link = linkSource(text);
+    if (link && link !== src) setSrc(link);
+    reset(); SC.back = back;
+    if (!link && src === 'sp') { SC.words = text; paint(); return; }
+    const my = SC.run, late = () => my !== SC.run;  // пока искали, запрос поменялся
+    SC.loading = true;
     paint();
     try {
-      if (isUrl(text)) {
+      if (link) {
         SC.url = text;
         const found = await get('/api/sc/lookup?url=' + encodeURIComponent(text));
         if (late()) return;
@@ -483,18 +579,20 @@ export function showSC(params = '') {
         if (quick && SC.lookup.kind === 'track') { SC.loading = false; SC.paint(); return remote.download(remote.toTrack(SC.lookup.tracks[0])); }
       } else {
         SC.q = text;
-        if (quick) { const d = await post('/api/sc/quickadd', { q: text }); startPolling(); toast(T('Скачиваю «{title}»…', { title: (d.artist ? d.artist + ' – ' : '') + d.title })); }
-        const [d, u] = await Promise.all([get('/api/sc/search?q=' + encodeURIComponent(text)), get('/api/sc/users?q=' + encodeURIComponent(text)).catch(() => ({ results: [] }))]);
+        const q = encodeURIComponent(text), yt = src === 'yt';
+        if (quick) { const d = await post('/api/sc/quickadd', { q: text, src }); startPolling(); toast(T('Скачиваю «{title}»…', { title: (d.artist ? d.artist + ' – ' : '') + d.title })); }
+        const [d, u] = await Promise.all([get(`/api/sc/search?src=${src}&q=${q}`), get(yt ? '/api/yt/playlists?q=' + q : '/api/sc/users?q=' + q).catch(() => ({ results: [] }))]);
         if (late()) return;
-        SC.results = d.results; SC.users = u.results || []; SC.more = d.results.length >= 24; SC.offset = d.results.length;
+        SC.results = d.results; SC[yt ? 'lists' : 'users'] = u.results || []; SC.more = d.more; SC.offset = d.results.length;
       }
     } catch (e) { if (late()) return; SC.error = e.message; }
     SC.loading = false; SC.paint();
+    sound(SC.lookup ? SC.lookup.tracks : SC.results);
   }
 
   async function more(ev) {
     const my = SC.run; ev.currentTarget.disabled = true;  // второе нажатие принесло бы те же треки ещё раз
-    try { const d = await get(`/api/sc/search?q=${encodeURIComponent(SC.q)}&offset=${SC.offset}`); if (my !== SC.run) return; SC.results.push(...d.results); SC.offset += d.results.length; SC.more = d.results.length >= 24; SC.paint(); }
+    try { const d = await get(`/api/sc/search?src=${src}&q=${encodeURIComponent(SC.q)}&offset=${SC.offset}`); if (my !== SC.run) return; SC.results.push(...d.results); SC.offset += d.results.length; SC.more = d.more; SC.paint(); sound(SC.results); }
     catch (e) { toast(e.message, 'err'); SC.paint(); }
   }
 }
@@ -510,30 +608,66 @@ async function doImport(url, name) {
   } catch (e) { toast(e.message, 'err'); }
 }
 
-export function importDialog(prefill = '') {
-  const url = h('input', { type: 'text', placeholder: 'https://soundcloud.com/…/sets/…', value: isUrl(prefill) ? prefill : '', spellcheck: 'false' });
+const IMPORT = {
+  sc: { place: 'https://soundcloud.com/…/sets/…', text: T('Вставьте ссылку на плейлист (/sets/…), профиль исполнителя или раздел «Понравилось» (/likes). Все треки скачаются в фоне, порядок сохранится.') },
+  sp: { place: 'https://open.spotify.com/playlist/…', text: T('Вставьте ссылку на плейлист или альбом Spotify: «Поделиться» → «Копировать ссылку». Без входа видны первые 100 треков плейлиста.') },
+  yt: { place: T('Ссылка или название плейлиста'), text: T('Вставьте ссылку на плейлист или альбом YouTube Music либо напишите название: плеер поищет среди открытых плейлистов.') },
+};
+
+export function importDialog(prefill = '', from = '') {
+  let src = linkSource(prefill) || from || sources.lastSource();
+  let looked = null, turn = 0;
+  const url = h('input', { type: 'text', value: linkSource(prefill) ? prefill : '', spellcheck: 'false', autocomplete: 'off' });
   const name = h('input', { type: 'text', placeholder: T('Как назвать плейлист') });
-  const info = h('div', {});
-  let looked = null;
-  const check = async (btn) => {
-    info.textContent = ''; looked = null;
-    if (!url.value.trim()) { info.append(h('p', {}, T('Вставьте ссылку.'))); return false; }
-    info.append(h('p', {}, T('Читаю плейлист…')));
+  const about = h('p', {}), info = h('div', { class: 'imp-info' });
+  info.addEventListener('load', (e) => { if (e.target.tagName === 'IMG') e.target.classList.add('ready'); }, true);
+  const setSrc = (s) => { src = s; sources.rememberSource(s); sw.set(s); url.placeholder = IMPORT[s].place; about.textContent = s === 'sc' ? IMPORT.sc.text : `${IMPORT[s].text} ${SOUND}`; };
+  const forget = () => { turn += 1; looked = null; info.textContent = ''; if (m) m.btns.go.hidden = true; };
+  const sw = sources.sourceSwitch(h, src, (s) => { if (linkSource(url.value) !== s) url.value = ''; name.value = ''; forget(); setSrc(s); url.focus(); });
+  let m = null;
+  const say = (text, bad) => { info.textContent = ''; info.append(bad ? h('div', { class: 'notice', style: { margin: 0 } }, text) : h('p', {}, text)); };
+
+  const check = async () => {
+    forget();
+    const my = turn, late = () => my !== turn, text = url.value.trim(), link = linkSource(text);
+    if (!text) { say(T('Вставьте ссылку.')); return false; }
+    if (link && link !== src) setSrc(link);
     try {
-      const d = await get('/api/sc/lookup?url=' + encodeURIComponent(url.value.trim()));
+      if (!link && src === 'yt') {  // слова вместо ссылки: предлагаем найденные плейлисты
+        say(T('Ищу…'));
+        const d = await get('/api/yt/playlists?q=' + encodeURIComponent(text));
+        if (late()) return false;
+        if (!d.results.length) { say(T('Ничего не найдено')); return false; }
+        info.textContent = '';
+        info.append(h('div', { class: 'scroller tiles' }, ...d.results.map((p) => listTile(p, () => { url.value = p.url; name.value = ''; check(); }))));
+        return false;
+      }
+      if (!link && src === 'sp') { say(T('Это не похоже на ссылку Spotify.'), true); return false; }
+      say(T('Читаю плейлист…'));
+      const d = await get('/api/sc/lookup?url=' + encodeURIComponent(text));
+      if (late()) return false;
       looked = d; if (!name.value) name.value = d.title;
+      const found = h('p', { class: 'imp-found' });
       info.textContent = '';
       info.append(h('div', { class: 'pl-card glass', style: { margin: 0 } }, h('div', { html: remoteCover(d.cover, '', 1) }), h('div', {}, h('h3', {}, d.title),
-        h('p', { style: { margin: '.25rem 0 0' } }, `${d.count} ${plural(d.count, 'трек', 'трека', 'треков')}${d.known ? T(', уже в библиотеке: {n}', { n: d.known }) : ''}`))));
+        h('p', { style: { margin: '.25rem 0 0' } }, `${d.count} ${plural(d.count, 'трек', 'трека', 'треков')}${d.known ? T(', уже в библиотеке: {n}', { n: d.known }) : ''}`), found)));
+      m.btns.go.hidden = false;
+      const shown = d.tracks.length;
+      if (d.src !== 'sc') remote.check(d.tracks, () => !late() && document.body.contains(info), (r, done) => {
+        const lost = d.tracks.filter((x) => remote.toTrack(x).found === false).length, tail = d.count > shown ? T(' (проверены первые {n})', { n: shown }) : '';
+        found.textContent = done < shown ? T('Проверяю, что найдётся: {i} из {n}', { i: done, n: shown }) : lost ? T('Не нашлось: {n}. Список будет внизу плейлиста.', { n: lost }) + tail : T('Все треки нашлись') + tail;
+        if (done >= shown && lost && YT_SOUND && !r.ytdlp) info.append(h('div', { class: 'sc-miss' }, h('p', {}, T('С yt-dlp плеер возьмёт их с YouTube.')), ytdlpOffer()));
+      });
       return true;
-    } catch (e) { info.textContent = ''; info.append(h('div', { class: 'notice', style: { margin: 0 } }, e.message)); return false; }
+    } catch (e) { if (!late()) say(e.message, true); return false; }
   };
-  const m = modal({ title: T('Импорт плейлиста'), wide: true,
-    body: [h('p', {}, T('Вставьте ссылку на плейлист (/sets/…), профиль исполнителя или раздел «Понравилось» (/likes). Все треки скачаются в фоне, порядок сохранится.')),
-      h('label', { class: 'field' }, T('Ссылка'), url), info, h('label', { class: 'field' }, T('Название в Velvet Needle'), name)],
-    actions: [{ label: T('Отмена') }, { label: T('Проверить'), id: 'check', run: async () => { await check(); const b = m.btns.go; b.hidden = !looked; return false; } },
+  setSrc(src);
+  m = modal({ title: T('Импорт плейлиста'), wide: true,
+    body: [sw.box, about, h('label', { class: 'field' }, T('Ссылка'), url), info, h('label', { class: 'field' }, T('Название в Velvet Needle'), name)],
+    actions: [{ label: T('Отмена'), run: () => { turn += 1; } }, { label: T('Проверить'), id: 'check', run: async () => { await check(); return false; } },
       { label: T('Импортировать'), primary: true, id: 'go', run: async () => { if (!looked && !(await check())) return false; await doImport(url.value.trim(), name.value.trim() || looked.title); } }] });
   m.btns.go.hidden = true;
-  url.addEventListener('keydown', async (e) => { if (e.key === 'Enter') { e.preventDefault(); await check(); m.btns.go.hidden = !looked; } });
-  if (url.value) check().then(() => { m.btns.go.hidden = !looked; });
+  url.addEventListener('input', () => { const s = linkSource(url.value); if (s && s !== src) setSrc(s); if (looked) { forget(); name.value = ''; } });
+  url.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); check(); } });
+  if (url.value) check();
 }

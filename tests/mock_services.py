@@ -93,6 +93,105 @@ NETEASE = [
 OVH = {("Тень", "Только слова"): "Paroles de la chanson Только слова par Тень\r\nпервая строка\nвторая строка"}
 
 
+# ---------------------------------------------------------------- YouTube Music и Spotify: только то, что читает плеер
+YT = [  # номер, название, исполнитель, альбом, длина, обычное видео?
+    ("AAAAAAAAA01", "Neon Rain", "Aria Vale", "Night Tapes", "0:06", False),
+    ("AAAAAAAAA02", "Midnight Drive (feat. Somebody)", "Ghost Signal", "Roads", "0:06", False),
+    ("AAAAAAAAA03", "Лунный кот", "Нет Такого", "Крыши", "0:06", False),
+    ("AAAAAAAAA04", "Preview Only", "Some Artist", "Label", "3:20", False),
+    ("AAAAAAAAA05", "Okra Tide - Salt [Official Video]", "okra uploads", "", "0:06", True),
+    ("AAAAAAAAA06", "Velvet Static (Live)", "Lumen Drift", "Live", "0:06", False),
+]
+YT_LISTS = {"PLlist000001": ("Вечерний список", [0, 1], [2, 3, 0, 5]), "OLAK5uy_album": ("", [0, 1], [])}
+SP = {"trk001": ("Neon Rain", "Aria Vale", 6000), "trk002": ("Glass Harbour", "Lumen Drift,\xa0Mira Kell", 6000), "trk003": ("Нигде нет", "Никто", 6000),
+      "trk004": ("Группа крови - Remastered 2011", "Кино", 6000)}
+
+
+def _runs(text, **extra):
+    return {"runs": [dict({"text": x}, **extra) for x in ([text] if text else [])]}
+
+
+def _yt_row(i, base, kind="search"):
+    vid, title, artist, album, dur, video = YT[i]
+    watch = {"navigationEndpoint": {"watchEndpoint": {"videoId": vid, "watchEndpointMusicSupportedConfigs": {
+        "watchEndpointMusicConfig": {"musicVideoType": "MUSIC_VIDEO_TYPE_OMV" if video else "MUSIC_VIDEO_TYPE_ATV"}}}}}
+
+    def col(name, runs):
+        return {name: {"text": runs}}
+    flex = [_runs(title, **watch)]
+    if kind == "search":
+        flex += [{"runs": [{"text": x} for x in (artist, " • ", album, " • ", dur) if x]}, _runs("12M plays")]
+    elif kind == "list":
+        flex += [_runs(artist), _runs("")]
+    else:
+        flex += [_runs(""), _runs("5M plays")]  # в альбоме исполнитель написан только в шапке
+    row = {"flexColumns": [col("musicResponsiveListItemFlexColumnRenderer", r) for r in flex], "playlistItemData": {"videoId": vid},
+           "thumbnail": {"musicThumbnailRenderer": {"thumbnail": {"thumbnails": [{"url": "%s/art/yt%d=w60-h60-l90-rj" % (base, i), "width": 60}]}}}}
+    if kind != "search":
+        row["fixedColumns"] = [col("musicResponsiveListItemFixedColumnRenderer", _runs(dur))]
+    return {"musicResponsiveListItemRenderer": row}
+
+
+def _more(token):
+    return {"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {"token": token}}}}
+
+
+def youtube(p, d, base):
+    CTL.setdefault("yt", []).append((p, d))
+    if p == "search" and d.get("params", "").startswith("EgeK"):
+        return {"contents": [{"musicResponsiveListItemRenderer": {
+            "flexColumns": [{"musicResponsiveListItemFlexColumnRenderer": {"text": _runs(x)}} for x in ("Вечерний список", "Мира • 73K views")],
+            "navigationEndpoint": {"browseEndpoint": {"browseId": "VLPLlist000001"}},
+            "thumbnail": {"musicThumbnailRenderer": {"thumbnail": {"thumbnails": [{"url": base + "/art/ytl=w544-h544", "width": 544}]}}}}}]}
+    if p == "search":
+        if d.get("continuation") == "more-search":
+            return {"onResponseReceivedCommands": [_yt_row(4, base), _yt_row(0, base)]}
+        words = d.get("query", "").lower().split()
+        rows = [_yt_row(i, base) for i, y in enumerate(YT) if any(w in (y[1] + " " + y[2]).lower() for w in words)]
+        return {"contents": {"musicShelfRenderer": {"contents": rows, "continuations": [{"nextContinuationData": {"continuation": "more-search"}}] if "all" in words else []}}}
+    if p == "browse" and d.get("continuation"):
+        return {"onResponseReceivedActions": [_yt_row(i, base, "list") for i in YT_LISTS[d["continuation"]][2]]}
+    if p == "browse":
+        bid = d.get("browseId", "")
+        if bid == "MPREalbum":
+            return {"header": {"musicResponsiveHeaderRenderer": {"title": _runs("Night Tapes"), "straplineTextOne": _runs("Aria Vale"),
+                                                                 "thumbnail": {"thumbnails": [{"url": base + "/art/alb=w544-h544", "width": 544}]}}},
+                    "contents": {"musicShelfRenderer": {"contents": [_yt_row(0, base, "album")]}}}
+        if bid[2:] in YT_LISTS:
+            name, first, rest = YT_LISTS[bid[2:]]
+            out = {"contents": {"musicPlaylistShelfRenderer": {"contents": [_yt_row(i, base, "list") for i in first] + ([_more(bid[2:])] if rest else [])}}}
+            if name:
+                out["header"] = {"musicResponsiveHeaderRenderer": {"title": _runs(name), "thumbnail": {"thumbnails": [{"url": base + "/art/ytl=w544-h544", "width": 544}]}}}
+            else:
+                out["menu"] = {"browseEndpoint": {"browseId": "MPREalbum"}}
+            return out
+        return {"contents": {}}
+    if p == "next":
+        y = next((y for y in YT if y[0] == d.get("videoId")), None)
+        return {"contents": [{"playlistPanelVideoRenderer": {"videoId": y[0], "title": _runs(y[1]), "lengthText": _runs(y[4]),
+                                                             "longBylineText": {"runs": [{"text": y[2] + " • " + y[3] + " • 2020"}]},
+                                                             "thumbnail": {"thumbnails": [{"url": base + "/art/yt=w544-h544", "width": 544}]}}}]} if y else {"contents": []}
+
+
+def spotify(kind, xid, base):
+    def item(k):
+        t = SP[k]
+        return {"uri": "spotify:track:" + k, "title": t[0], "subtitle": t[1], "duration": t[2], "entityType": "track"}
+    art = {"image": [{"url": base + "/art/sp-small", "maxWidth": 64}, {"url": base + "/art/sp-big", "maxWidth": 640}]}
+    e = None
+    if kind == "track" and xid in SP:
+        e = {"type": "track", "name": SP[xid][0], "title": SP[xid][0], "artists": [{"name": a.strip()} for a in SP[xid][1].split(",")], "duration": SP[xid][2], "visualIdentity": art, "trackList": []}
+    elif (kind, xid) == ("playlist", "mix1"):
+        e = {"type": "playlist", "name": "Утро", "title": "Утро", "coverArt": {"sources": [{"url": base + "/art/sp-big"}]},
+             "trackList": [item(k) for k in ("trk001", "trk002", "trk003", "trk004")] + [{"uri": "spotify:episode:ep1", "title": "Подкаст", "subtitle": "x", "duration": 1}]}
+    elif (kind, xid) == ("playlist", "big1"):
+        e = {"type": "playlist", "name": "Большой", "trackList": [{"uri": "spotify:track:t%05d" % i, "title": "T%d" % i, "subtitle": "A", "duration": 1000} for i in range(100)]}
+    elif (kind, xid) == ("album", "alb1"):
+        e = {"type": "album", "name": "Glass", "visualIdentity": art, "trackList": [item("trk002")]}
+    props = {"state": {"data": {"entity": e}}} if e else {"status": 404}
+    return '<html><script id="__NEXT_DATA__" type="application/json">%s</script></html>' % json.dumps({"props": {"pageProps": props}})
+
+
 def mp3_silence(seconds):
     """Тишина в mp3: кадры MPEG1 Layer III, 64 кбит/с, 44,1 кГц, моно (208 байт, 1152 сэмпла)."""
     return (b"\xff\xfb\x50\xc0" + bytes(204)) * round(seconds * 44100 / 1152)
@@ -211,6 +310,16 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def do_POST(self):
+        d = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        p = urllib.parse.urlparse(self.path).path
+        CTL["calls"].append(p)
+        if CTL.get("yt_fail"):
+            return self.out(CTL["yt_fail"], {"error": "yt"})
+        if p.startswith("/youtubei/v1/"):
+            return self.out(200, youtube(p.rsplit("/", 1)[1], d, "http://%s" % self.headers["Host"]))
+        self.out(404, {"error": "unknown " + p})
+
     def do_GET(self):
         u = urllib.parse.urlparse(self.path)
         q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
@@ -262,6 +371,9 @@ class H(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/cdn/seg(\d)\.mp3", p)
         if m:
             return self.out(200, open(os.path.join(FIX["folder"], "seg%s.mp3" % m.group(1)), "rb").read(), "audio/mpeg")
+        m = re.fullmatch(r"/embed/(\w+)/(\w+)", p)
+        if m:
+            return self.out(200, spotify(m.group(1), m.group(2), base).encode(), "text/html")
         # ---- LRCLIB
         m = re.fullmatch(r"/api/get/(\d+)", p)
         if m:

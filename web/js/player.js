@@ -5,6 +5,7 @@ import { bus, toast, clamp, debounce } from './util.js';
 import { current, isLow } from './theme.js';
 import * as fx from './audiofx.js';
 import * as remote from './remote.js';
+import { isForeign } from './sources.js';
 import { t as T } from './i18n.js';
 
 export const audio = new Audio();
@@ -78,9 +79,9 @@ function listenFlush() {
 const L_ts = (t) => t._listenTs || Math.floor(Date.now() / 1000);
 function listenStart(t) { listenFlush(); t._listenTs = Math.floor(Date.now() / 1000); t._ctx = P.ctx || ''; L = { t, secs: 0, mark: null }; }
 
-// Трек из очереди уже не в библиотеке (удалили в другом окне): убираем все такие и берём следующий
+// Трек из очереди уже не в библиотеке (удалили в другом окне) или ему не нашлось звука: убираем все такие и берём следующий
 function skipMissing(autoplay) {
-  const has = (x) => S.byId.has(x);
+  const has = (x) => { const t = S.byId.get(x); return !!t && t.found !== false; };
   P.i = P.queue.slice(0, Math.max(0, P.i)).filter(has).length;
   P.queue = P.queue.filter(has); P.orig = P.orig.filter(has);
   bus.emit('queue');
@@ -93,7 +94,7 @@ function skipMissing(autoplay) {
 
 function load(id, autoplay = true, startAt = 0) {
   const t = S.byId.get(id);
-  if (!t) { skipMissing(autoplay); return; }
+  if (!t || t.found === false) { skipMissing(autoplay); return; }
   if (fadingOut) stopFade();  // плавная пауза прошлого трека не должна остановить новый
   S.cur = t;
   listenStart(t);
@@ -325,8 +326,13 @@ audio.addEventListener('error', async () => {
   post('/api/log/playback', { id: t.id, code, msg: e && e.message, what: t.remote ? 'поток' : 'файл' }).catch(() => {});
   if (rec.id !== t.id) rec = { id: t.id, tries: 0 };
   rec.tries += 1;
+  if (t.remote && isForeign(t.sc_id)) {  // трек из Spotify или YouTube Music: может быть, его просто неоткуда взять
+    await remote.check([t]);
+    if (track() !== t) return;
+    if (t.found === false) return giveUp(remote.noSound(t));
+  }
   if (rec.tries === 1 && (code !== 4 || t.remote)) return reopen(t.id, at);
-  if (t.remote) return giveUp(T('«{title}» не играет: SoundCloud не отдал поток', { title: t.title }));
+  if (t.remote) return giveUp(T('«{title}» не играет: не удалось получить звук', { title: t.title }));
   let r = null;
   try { r = await get(`/api/audio/${t.id}/check`); } catch (err) { /* сервер не ответил */ }
   if (track() !== t) return;  // пока ждали ответа, включили другой трек

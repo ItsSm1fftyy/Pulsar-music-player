@@ -11,7 +11,7 @@ import time
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
-from . import config, i18n, sc, tags, ytdlp
+from . import config, ext, i18n, sc, tags, ytdlp
 
 KEEP_FILES = 40
 KEEP_BYTES = 300 * 1024 * 1024
@@ -68,7 +68,11 @@ class Previews:
         dest = self.path(sc_id)
         t0, via = time.time(), "напрямую"
         try:
-            info = sc.fresh(sc_id)
+            if ext.is_key(sc_id):  # трек из YouTube Music или Spotify: играет то, что нашлось на SoundCloud или YouTube
+                found = ext.source(sc_id)
+                info = sc.fresh(found["info"]["sc_id"]) if found["via"] == "sc" else {"url": found["url"]}
+            else:
+                info = sc.fresh(sc_id)
             if info.get("policy") == "BLOCK":
                 raise sc.SCError("Трек недоступен для прослушивания")
             try:

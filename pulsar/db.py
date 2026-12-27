@@ -33,7 +33,8 @@ CREATE TABLE IF NOT EXISTS playlists(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
   sc_url TEXT,
-  created INTEGER NOT NULL DEFAULT 0
+  created INTEGER NOT NULL DEFAULT 0,
+  missing TEXT NOT NULL DEFAULT ''       -- JSON: треки импорта из другого каталога, которых нигде не нашлось
 );
 CREATE TABLE IF NOT EXISTS heard(            -- «Моя волна»: что уже слушали или отклонили (verdict -1)
   sc_id TEXT PRIMARY KEY,
@@ -147,6 +148,8 @@ class DB:
             for col, decl in MIGRATE.items():
                 if col not in have:
                     self.c.execute("ALTER TABLE tracks ADD COLUMN %s %s" % (col, decl))
+            if "missing" not in {r["name"] for r in self.c.execute("PRAGMA table_info(playlists)")}:
+                self.c.execute("ALTER TABLE playlists ADD COLUMN missing TEXT NOT NULL DEFAULT ''")
             self.c.commit()
 
     def q(self, sql, args=()):
@@ -226,18 +229,22 @@ class DB:
 
     # ---- плейлисты
     def playlists(self):
-        pls = self.q("SELECT id,name,sc_url FROM playlists ORDER BY created, id")
+        pls = self.q("SELECT id,name,sc_url,missing FROM playlists ORDER BY created, id")
         links = self.q("SELECT playlist_id, track_id FROM playlist_tracks ORDER BY playlist_id, pos")
         by = {}
         for l in links:
             by.setdefault(l["playlist_id"], []).append(l["track_id"])
         for p in pls:
             p["tracks"] = by.get(p["id"], [])
+            p["missing"] = json.loads(p["missing"]) if p["missing"] else []
         return pls
 
     def add_playlist(self, name, sc_url=None):
         return self.x("INSERT INTO playlists(name,sc_url,created) VALUES(?,?,?)",
                       (name, sc_url, int(time.time())))
+
+    def set_missing(self, pid, rows):
+        self.x("UPDATE playlists SET missing=? WHERE id=?", (json.dumps(rows, ensure_ascii=False) if rows else "", pid))
 
     def playlist_add(self, pid, tid, pos=None):
         with self.lock:

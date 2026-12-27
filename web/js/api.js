@@ -40,8 +40,10 @@ export async function putBlob(path, blob) {
   if (!r.ok) throw new Error('cover upload failed');
 }
 
+// трекам, которых нет на SoundCloud, звук находится на YouTube (через yt-dlp)
+export const YT_SOUND = true;
 export const isRemote = (id) => typeof id === 'string' && id.startsWith('sc:');
 export const audioUrl = (id) => (isRemote(id) ? `/api/sc/stream/${id.slice(3)}` : `/api/audio/${id}`);
 // у трека без скачивания обложка прямо с SoundCloud: маленькая 200×200, крупная 500×500
-export const coverUrl = (t, small = false) => (t.remote ? (small ? t.coverRemote : (t.coverRemote || '').replace('-t200x200.', '-t500x500.'))
+export const coverUrl = (t, small = false) => (t.remote ? (small ? t.coverRemote : (t.coverRemote || '').replace('-t200x200.', '-t500x500.').replace('=w226-h226', '=w544-h544'))
   : `/api/cover/${t.id}?${small ? 's=1&' : ''}v=${t.cover}`);

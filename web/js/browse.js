@@ -6,6 +6,8 @@ import * as player from './player.js';
 import * as remote from './remote.js';
 import { $, h, icon, fmtTime, fmtCount, plural, pluralCount, bus, toast, hashColor } from './util.js';
 import { t as T } from './i18n.js';
+import { YT_SOUND } from './api.js';
+import { isForeign } from './sources.js';
 import { glide, rectOf } from './glide.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -19,9 +21,10 @@ function rowHTML(r, opts) {
   const t = remote.toTrack(r), lib = remote.libFor(t), cur = S.cur && S.cur.id === t.id;
   const state = lib ? ' done' : remote.busy(t.sc_id) ? ' busy' : '';
   const img = t.coverRemote ? `<img loading="lazy" decoding="async" alt="" referrerpolicy="no-referrer" src="${esc(t.coverRemote)}">` : '';
-  return `<div class="sc-row rr${cur ? ' cur' : ''}" data-scid="${esc(t.sc_id)}">
+  const lost = isForeign(t.sc_id) ? `<em class="no-sound">${YT_SOUND ? T('не нашлось') : T('нет на SoundCloud')}</em>` : '';
+  return `<div class="sc-row rr${cur ? ' cur' : ''}${t.found === false ? ' lost' : ''}" data-scid="${esc(t.sc_id)}">
     <div class="cover thumb" style="--cv:${hashColor(t.sc_id)}">${img}<span class="pl-ov">${cur ? EQ : icon('play')}</span></div>
-    <div class="t"><b>${esc(t.title)}${t.snip ? `<em class="snip" title="${T('SoundCloud отдаёт только 30-секундный фрагмент')}">${T('фрагмент')}</em>` : ''}</b><span>${esc(t.artist || T('Неизвестный исполнитель'))}${opts.reason && t.reason ? `<i class="why">${esc(t.reason)}</i>` : ''}</span></div>
+    <div class="t"><b>${esc(t.title)}${t.snip ? `<em class="snip" title="${T('SoundCloud отдаёт только 30-секундный фрагмент')}">${T('фрагмент')}</em>` : ''}</b><span>${lost}${esc(t.artist || T('Неизвестный исполнитель'))}${opts.reason && t.reason ? `<i class="why">${esc(t.reason)}</i>` : ''}</span></div>
     <div class="plays">${r.plays ? fmtCount(r.plays) + T(' прослушиваний') : ''}</div><div class="dur">${t.duration ? fmtTime(t.duration) : ''}</div>
     ${opts.dislike ? `<button class="icon-btn sm nope" data-act="nope" title="${T('Не нравится: убрать и больше не предлагать этого исполнителя')}" aria-label="${T('Не нравится')}">${icon('thumbdown')}</button>` : ''}
     <button class="add${state}" data-act="add" title="${lib ? T('Уже в библиотеке') : T('Скачать в библиотеку')}" aria-label="${T('Скачать')}">${icon('download', 'ic-plus')}${icon('ring', 'ic-ring')}${icon('check', 'ic-ok')}</button></div>`;
@@ -38,7 +41,8 @@ export function remoteList(rows, opts = {}) {
     if (act && act.dataset.act === 'add') { const lib = remote.libFor(t); if (lib) toast(T('Этот трек уже в библиотеке')); else { remote.download(t); act.className = 'add busy'; } return; }
     if (act && act.dataset.act === 'nope') { remote.markHeard(t, true); row.classList.add('gone'); setTimeout(() => row.remove(), 280); if (S.cur && S.cur.id === t.id) player.next(); toast(t.artist ? T('Больше не предлагаю {name}', { name: t.artist }) : T('Больше не предлагаю этого исполнителя')); return; }
     if (S.cur && S.cur.id === t.id) { player.toggle(); return; }
-    const ids = rows.map((x) => remote.toTrack(x).id);
+    if (t.found === false) { toast(remote.noSound(t), 'err'); return; }
+    const ids = rows.map((x) => remote.toTrack(x)).filter((x) => x.found !== false).map((x) => x.id);
     player.play(t.id, ids, { wave: !!opts.wave });
   });
   return list;
@@ -53,6 +57,9 @@ export function syncRows() {
       row.classList.toggle('cur', cur);
       row.querySelector('.pl-ov').innerHTML = cur ? EQ : icon('play');
     }
+    row.classList.toggle('lost', t.found === false);
+    const thumb = row.querySelector('.thumb');  // обложка трека из Spotify приходит вместе с проверкой звука
+    if (t.coverRemote && isForeign(t.sc_id) && !thumb.querySelector('img')) { const img = new Image(); img.alt = ''; img.decoding = 'async'; img.referrerPolicy = 'no-referrer'; img.onload = () => img.classList.add('ready'); img.src = t.coverRemote; thumb.prepend(img); }
     const b = row.querySelector('.add');
     const cls = remote.libFor(t) ? 'add done' : remote.busy(t.sc_id) ? 'add busy' : 'add';
     if (b && b.className !== cls) b.className = cls;
