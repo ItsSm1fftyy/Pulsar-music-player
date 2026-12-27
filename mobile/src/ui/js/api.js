@@ -33,6 +33,8 @@ export async function upload(file, onProgress) {
 export const putBlob = (path, blob) => api('PUT', path, blob);
 
 // Трек без скачивания: номер вида 'sc:123'. Играть его можно, когда файл загружен (prepareAudio); до этого адрес пустой.
+// трекам, которых нет на SoundCloud, на телефоне звук взять неоткуда (yt-dlp есть только на ПК)
+export const YT_SOUND = false;
 export const isRemote = (id) => typeof id === 'string' && id.startsWith('sc:');
 export const audioUrl = (id) => (isRemote(id) ? core.previewUrl(id.slice(3)) : core.audioUrl(id));
 export async function prepareAudio(id, again = false) {
@@ -42,7 +44,7 @@ export async function prepareAudio(id, again = false) {
 // обложка такого трека для уведомления Android: файл рядом со звуком
 export const previewArt = (t) => `preview/${t.sc_id}.jpg`;
 // у трека без скачивания обложка прямо с SoundCloud: маленькая 200×200, крупная 500×500
-export const coverUrl = (t, small = false) => (t.remote ? (small ? t.coverRemote : (t.coverRemote || '').replace('-t200x200.', '-t500x500.')) : core.coverUrl(t, small));
+export const coverUrl = (t, small = false) => (t.remote ? (small ? t.coverRemote : (t.coverRemote || '').replace('-t200x200.', '-t500x500.').replace('=w226-h226', '=w544-h544')) : core.coverUrl(t, small));
 // Обложка как есть, ещё не ужатая плеером
 export const rawCoverUrl = (t) => core.rawCoverUrl(t);
 // Обои из галереи: сам файл или миниатюра

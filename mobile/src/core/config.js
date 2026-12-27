@@ -5,6 +5,9 @@ export const VERSION = '1.4.5-android';
 export const config = {
   SC_SITE: 'https://soundcloud.com',
   SC_API: 'https://api-v2.soundcloud.com',
+  // чужие каталоги: названия и состав плейлистов (см. ext.js)
+  YTM: 'https://music.youtube.com',
+  SPOTIFY: 'https://open.spotify.com',
   LRC_BASE: 'https://lrclib.net',
   // дополнительные источники текстов: NetEase (с таймингами) и lyrics.ovh (без таймингов)
   NETEASE_BASE: 'https://music.163.com',

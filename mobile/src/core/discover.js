@@ -6,6 +6,7 @@
 import { P } from './platform.js';
 import { PREVIEW } from './config.js';
 import * as sc from './sc.js';
+import * as ext from './ext.js';
 import { T } from '../i18n/index.js';
 
 const KEEP_FILES = 40, KEEP_BYTES = 300 << 20;
@@ -23,7 +24,7 @@ export class Previews {
   async load() {
     this.files.clear();
     for (const n of await P.fs.list(PREVIEW)) {
-      const m = /^(\d+)(\.\w+)$/.exec(n);
+      const m = /^(\d+|(?:yt|sp)\.[\w-]+)(\.\w+)$/.exec(n);
       if (m && m[2] === '.jpg') continue;
       if (m && EXTS.includes(m[2])) this.files.set(m[1], { ext: m[2], size: await P.fs.size(`${PREVIEW}/${n}`) });
       else if (n.endsWith('.part')) await P.fs.remove(`${PREVIEW}/${n}`);
@@ -48,15 +49,20 @@ export class Previews {
   }
 
   async _fetch(scId) {
-    const info = await sc.fresh(scId);
+    let info;
+    if (ext.isKey(scId)) {   // трек из YouTube Music или Spotify: играет то, что нашлось на SoundCloud
+      const n = await ext.meta(scId);
+      info = await sc.fresh((await ext.resolve(n)).sc_id);
+      Object.assign(info, { title: n.title, artist: n.artist, album: n.album || info.album, cover_url: n.cover_url || info.cover_url });
+    } else info = await sc.fresh(scId);
     if (info.policy === 'BLOCK') throw new sc.SCError(T('Трек недоступен для прослушивания'));
     const part = this.rel(scId, '.part');
     const art = this._art(scId, info.cover_url);
-    let ext;
-    try { ext = await sc.download(info, part, { title: info.title, artist: info.artist, album: info.album }); } catch (e) { await P.fs.remove(part); throw e; }
-    const rel = this.rel(scId, ext);
+    let suffix;
+    try { suffix = await sc.download(info, part, { title: info.title, artist: info.artist, album: info.album }); } catch (e) { await P.fs.remove(part); throw e; }
+    const rel = this.rel(scId, suffix);
     await P.fs.rename(part, rel);
-    this.files.set(scId, { ext, size: await P.fs.size(rel) });
+    this.files.set(scId, { ext: suffix, size: await P.fs.size(rel) });
     await art;
     await this.prune();
     return rel;

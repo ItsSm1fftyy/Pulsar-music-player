@@ -3,6 +3,7 @@ import { P } from './platform.js';
 import { MUSIC, COVERS, LYRICS, TMP, splitPath } from './config.js';
 import * as lyrics from './lyrics.js';
 import * as sc from './sc.js';
+import * as ext from './ext.js';
 import * as tags from './tags.js';
 import { Previews } from './discover.js';
 import { Cancelled } from './jobs.js';
@@ -166,16 +167,29 @@ export class Library {
     });
   }
 
-  // ---------------------------------------------------------- SoundCloud
+  // ---------------------------------------------------------- SoundCloud, YouTube Music, Spotify
   searchRaw(q, limit = 24, offset = 0) { return sc.search(q, limit, offset); }
 
-  async scSearch(q, limit = 24, offset = 0) {
-    const out = [];
-    for (const n of await this.searchRaw(q, limit, offset)) {
-      const v = sc.publicView(n);
+  // Найденные треки для интерфейса: lib — номер трека, если он уже в библиотеке
+  viewAll(rows) {
+    return rows.map((n) => {
       const dupe = this.db.findDupe({ scId: n.sc_id || null, scUrl: n.url || null });
-      v.lib = dupe ? dupe.id : null;
-      out.push(v);
+      return { ...sc.publicView(n), lib: dupe ? dupe.id : null };
+    });
+  }
+
+  async scSearch(q, limit = 24, offset = 0) { return this.viewAll(await this.searchRaw(q, limit, offset)); }
+
+  // Есть ли на SoundCloud треки из других каталогов: { ключ: { none, sc, lib, cover } }. Что не удалось проверить, того в ответе нет.
+  // У треков в плейлисте Spotify обложек нет, поэтому показываем обложку найденного трека.
+  async extCheck(keys) {
+    const rows = [], out = {};
+    for (const k of keys) try { rows.push(await ext.meta(k)); } catch (e) { if (!(e instanceof sc.SCError)) throw e; }
+    const state = await ext.resolveAll(rows);
+    for (const n of rows) {
+      if (!state.has(n.sc_id)) continue;
+      const r = state.get(n.sc_id), dupe = this.db.findDupe({ scId: r ? r.sc_id : null, scUrl: n.url });
+      out[n.sc_id] = { none: !r, sc: r ? r.sc_id : null, lib: dupe ? dupe.id : null, cover: n.cover_url || !r ? '' : sc.publicView(r).cover };
     }
     return out;
   }
@@ -184,7 +198,7 @@ export class Library {
     const now = Date.now();
     for (const [k, [ts]] of [...this.expandCache]) if (now - ts > 600000) this.expandCache.delete(k);
     if (this.expandCache.has(url)) return this.expandCache.get(url)[1];
-    const res = await sc.expand(url);
+    const res = ext.sourceOf(url) ? await ext.expand(url) : await sc.expand(url);
     if (this.expandCache.size >= 3) this.expandCache.delete(this.expandCache.keys().next().value);
     this.expandCache.set(url, [now, res]);
     return res;
@@ -197,34 +211,46 @@ export class Library {
 
   // Импорт плейлиста. С playlistId докачивает новые треки в уже существующий плейлист.
   enqueueImport(url, name = null, playlistId = null) {
-    return this.jobs.add('import', T('Импорт: {0}', url.split('soundcloud.com/').pop().slice(0, 60)), async (job) => {
+    return this.jobs.add('import', T('Импорт: {0}', url.replace(/^https?:\/\/(www\.)?(soundcloud\.com\/)?/, '').slice(0, 60)), async (job) => {
       job.stage = T('Читаю плейлист');
       const res = await this.scExpand(url);
       const tracks = res.tracks;
       if (!tracks.length) throw new UserError(T('В плейлисте нет доступных треков'));
-      let pid;
-      if (playlistId !== null) {
-        if (!this.db.playlist(playlistId)) throw new UserError(T('Плейлист не найден'));
-        pid = playlistId;
-      } else pid = this.db.addPlaylist((name || res.title).trim() || T('Плейлист SoundCloud'), url);
-      job.meta.playlist = pid;
+      if (playlistId !== null && !this.db.playlist(playlistId)) throw new UserError(T('Плейлист не найден'));
+      job.title = T('Импорт: {0}', (name || res.title).slice(0, 60));
+      const foreign = !!ext.sourceOf(url), lost = foreign ? await this.extMissing(job, tracks) : new Set();
+      job.check();
+      if (lost.size === tracks.length && playlistId === null) throw new UserError(T('Ни один трек из этого плейлиста не нашёлся на SoundCloud'));
+      const pid = playlistId !== null ? playlistId : this.db.addPlaylist((name || res.title).trim() || T('Плейлист'), url);
+      if (foreign) this.db.setMissing(pid, tracks.filter((n) => lost.has(n.sc_id)).map((n) => ({ title: n.title, artist: n.artist, url: n.url })));
+      job.meta.playlist = pid; job.meta.missing = lost.size;
+      let put = 0;
       for (let i = 0; i < tracks.length; i++) {
         if (job.cancelled()) break;
+        if (lost.has(tracks[i].sc_id)) continue;
+        put += 1;
         job.progress = (i + 1) / tracks.length;
         job.stage = T('В очередь: {0} из {1}', i + 1, tracks.length);
         this.enqueueSc(tracks[i], pid, playlistId !== null ? null : i);
       }
-      job.stage = T('Поставлено в загрузку: {0}', tracks.length);
+      job.stage = lost.size ? T('Поставлено в загрузку: {0}. Не нашлось: {1}', put, lost.size) : T('Поставлено в загрузку: {0}', put);
       return pid;
     });
   }
 
-  // Файл пропал или испорчен: скачать заново из SoundCloud в ту же запись (лайки, плейлисты и текст остаются)
+  // Плейлист из другого каталога: ищет каждый трек на SoundCloud. Возвращает ключи тех, которых там нет.
+  async extMissing(job, tracks) {
+    const todo = tracks.filter((n) => !this.db.findDupe({ scUrl: n.url }));
+    const state = await ext.resolveAll(todo, (i) => { job.progress = i / todo.length; job.stage = T('Ищу треки: {0} из {1}', i, todo.length); }, () => job.cancelled());
+    return new Set([...state].filter(([, r]) => r === null).map(([k]) => k));
+  }
+
+  // Файл пропал или испорчен: скачать заново оттуда же в ту же запись (лайки, плейлисты и текст остаются)
   redownload(tid) {
-    const tr = this.db.track(tid);
-    if (!tr || !tr.sc_id) throw new UserError(T('Трек не из SoundCloud — скачать заново нельзя'));
-    const info = { sc_id: tr.sc_id, url: tr.sc_url || '', title: tr.title, artist: tr.artist || '', album: tr.album || '', cover_url: '' };
-    return this.jobs.add('download', T('Заново: {0}', tr.title), (job) => this.addSc(job, info, null, null, tid), { sc_id: tr.sc_id });
+    const tr = this.db.track(tid), src = tr && (ext.keyOf(tr.sc_url) || tr.sc_id);
+    if (!src) throw new UserError(T('Это ваш файл, скачать его заново неоткуда'));
+    const info = { sc_id: src, duration: tr.duration, url: tr.sc_url || '', title: tr.title, artist: tr.artist || '', album: tr.album || '', cover_url: '' };
+    return this.jobs.add('download', T('Заново: {0}', tr.title), (job) => this.addSc(job, info, null, null, tid), { sc_id: src });
   }
 
   // Файл, где за mp3-тегом спрятан другой формат: тег отрезаем, расширение ставим настоящее. true, если исправлено.
@@ -242,8 +268,14 @@ export class Library {
   }
 
   async addSc(job, info, playlistId = null, pos = null, replace = null) {
-    const find = () => (replace === null ? this.db.findDupe({ scId: info.sc_id || null, scUrl: info.url || null }) : null);
-    let dupe = find();
+    const find = (scId, scUrl) => (replace === null ? this.db.findDupe({ scId: scId || null, scUrl: scUrl || null }) : null);
+    const key = ext.isKey(info.sc_id) ? info.sc_id : null;   // трек из YouTube Music или Spotify
+    let dupe = find(key ? null : info.sc_id, key ? ext.pageUrl(key) : info.url);
+    if (key && !dupe) {
+      job.stage = T('Ищу, откуда скачать');
+      info = await ext.audioInfo(info);
+      dupe = find(info.sc_id, null);
+    }
     if (dupe) {
       job.meta.dupe = true;
       if (playlistId !== null) this.db.playlistAdd(playlistId, dupe.id, pos);
@@ -256,6 +288,7 @@ export class Library {
       job.stage = T('Читаю данные трека');
       try {  // свежие метаданные и токен доступа: данные из очереди могли устареть
         const fr = sc.normTrack(await sc.api(`/tracks/${info.sc_id}`));
+        if (key && info.album) fr.album = info.album;
         for (const k of ['album', 'policy', 'auth', 'transcodings', 'uploader']) info[k] = (Array.isArray(fr[k]) ? fr[k].length : fr[k]) ? fr[k] : info[k];
         for (const k of ['duration', 'cover_url', 'url', 'artist']) info[k] = info[k] || fr[k];
       } catch (e) { if (!(e instanceof sc.SCError)) throw e; }
@@ -273,26 +306,26 @@ export class Library {
 
     const title = info.title, artist = info.artist || '';
     const stem = sanitize(artist ? `${artist} - ${title}` : title);
-    const tag = info.sc_id || String(Math.floor(Date.now() / 1000));
+    const tag = key || info.sc_id || String(Math.floor(Date.now() / 1000));
     const base = `${MUSIC}/${stem} [${tag}]`;
     const part = base + '.part';
     job.stage = T('Скачиваю');
     job.progress = 0;
-    let ext;
+    let suffix;
     try {
       if (!(info.transcodings && info.transcodings.length) && !info.sc_id) throw new sc.SCError(T('нет данных о потоке'));
-      const heard = replace === null && info.sc_id ? this.previews.ready(info.sc_id) : null;
+      const heard = replace === null ? (key && this.previews.ready(key)) || (info.sc_id && this.previews.ready(info.sc_id)) : null;
       const bytes = heard && await P.fs.read(heard);
       if (bytes && bytes.length) {   // трек уже слушали без скачивания: файл есть, сеть не нужна
         job.stage = T('Из прослушанного');
-        ext = splitPath(heard).ext;
+        suffix = splitPath(heard).ext;
         await P.fs.write(part, bytes);
-      } else ext = await sc.download(info, part, { title, artist, album: info.album || '', cover: coverBig }, (f) => { job.progress = f; }, () => job.cancelled());   // теги пишутся в сам файл
+      } else suffix = await sc.download(info, part, { title, artist, album: info.album || '', cover: coverBig }, (f) => { job.progress = f; }, () => job.cancelled());   // теги пишутся в сам файл
     } catch (e) {
       await P.fs.remove(part);
       throw e;
     }
-    const dest = base + ext;
+    const dest = base + suffix;
     await P.fs.rename(part, dest);
 
     let dur = info.duration || 0;
@@ -309,13 +342,13 @@ export class Library {
       return replace;
     }
     let tid;
-    dupe = find();
+    dupe = find(info.sc_id, info.url);
     if (dupe) {   // тот же трек успел скачаться в другой задаче
       await P.fs.remove(dest);
       tid = dupe.id;
     } else {
       tid = this.db.addTrack({ title, artist, album: info.album || '', duration: dur, file: dest.slice(MUSIC.length + 1),
-        cover: 0, source: 'soundcloud', sc_id: info.sc_id || null, sc_url: info.url || null });
+        cover: 0, source: key ? { yt: 'ytmusic', sp: 'spotify' }[key.slice(0, 2)] : 'soundcloud', sc_id: info.sc_id || null, sc_url: info.url || null });
       if (coverBig) await this.writeCover(tid, coverBig, coverSmall);
     }
     if (playlistId !== null) this.db.playlistAdd(playlistId, tid, pos);

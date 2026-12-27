@@ -1743,3 +1743,34 @@ body[data-viz="bars"] #bars, body[data-viz="mirror"] #bars, body[data-viz="area"
   .hero { grid-template-columns: minmax(0, 1fr); }
   .hero .rec-host { order: -1; justify-self: center; width: min(72vw, 22rem); margin: 0; }
 }
+
+/* ---- источники поиска и импорта: SoundCloud, Spotify, YT Music */
+.sc-src { width: max-content; max-width: 100%; }
+.sc-src button { padding: .45rem 1.1rem; }
+.sc-hero .sc-src { margin-top: 1.1rem; }
+.sc-back { margin: .6rem 0 -.4rem; }
+.sc-back svg { transform: rotate(180deg); }
+.sc-miss { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .9rem; margin: .2rem 0 .7rem; color: var(--dim); font-size: .875rem; }
+.sc-miss:empty { display: none; }
+.sc-row .no-sound { display: none; font-style: normal; }
+.sc-row.lost .no-sound { display: inline; color: var(--fg); }
+.sc-row.lost .no-sound::after { content: ' · '; color: var(--dim); }
+.sc-row.lost .thumb, .sc-row.lost .dur { opacity: .5; }
+.sc-row.lost .t b { color: var(--dim); }
+.sc-row.lost .add { visibility: hidden; }
+.sc-row.lost .pl-ov { display: none; }
+.imp-info:empty { display: none; }
+.imp-info .scroller { width: 0; min-width: 100%; padding-bottom: .6rem; }
+.imp-info .tile, .imp-info .tile .tile-cover { width: 7.5rem; }
+.imp-info .tile .tile-cover { height: 7.5rem; }
+.imp-info .sc-miss { margin: .8rem 0 0; }
+.imp-found:empty { display: none; }
+.pl-card .imp-found { margin: .35rem 0 0; font-size: .875rem; }
+.pl-lost { margin-top: 2rem; padding-top: 1.2rem; border-top: 1px solid var(--line); }
+.pl-lost h3 { font: 500 1rem/1.5rem var(--f-text); }
+.pl-lost p { margin: .2rem 0 .7rem; color: var(--dim); font-size: .875rem; line-height: 1.5; max-width: 40rem; }
+.pl-lost button { display: grid; width: 100%; padding: .45rem .75rem; margin-left: -.75rem; border-radius: var(--radius); text-align: left; transition: background .18s; }
+.pl-lost button:hover { background: var(--surface); }
+.pl-lost b, .pl-lost span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .875rem; }
+.pl-lost b { font-weight: 500; color: var(--dim); }
+.pl-lost span { color: var(--faint); }

@@ -72,10 +72,10 @@ function netMessage(e) {
 }
 
 const http = {
-  async request({ url, method = 'GET', headers = {}, type = 'text', timeout = 25000 }) {
+  async request({ url, method = 'GET', headers = {}, json, type = 'text', timeout = 25000 }) {
     let r;
     try {
-      r = await CapacitorHttp.request({ url, method, headers, responseType: type === 'bytes' ? 'arraybuffer' : type === 'json' ? 'json' : 'text',
+      r = await CapacitorHttp.request({ url, method, headers, ...(json ? { data: json } : {}), responseType: type === 'bytes' ? 'arraybuffer' : type === 'json' ? 'json' : 'text',
         connectTimeout: Math.min(timeout, 15000), readTimeout: timeout });
     } catch (e) { throw new NetError(netMessage(e)); }
     const h = {};

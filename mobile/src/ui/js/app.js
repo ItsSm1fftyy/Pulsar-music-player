@@ -25,6 +25,7 @@ import * as statsPage from './stats.js';
 import { modal, closeMenu } from './ui.js';
 import { $, $$, h, icon, fmtTime, plural, bus, toast, debounce, initials, hashColor, stillFrame } from './util.js';
 import * as record from './record.js';
+import { openLabel } from './sources.js';
 import { t as T, DS, LANG, resolveLang, translateStatic } from './i18n.js';
 
 const AUDIO_RE = /\.(mp3|m4a|aac|flac|ogg|oga|opus|wav|webm)$/i;
@@ -111,7 +112,7 @@ function paintTrack(t) {
   fillCover(bc, t, true); fillCover(nc, t, false);
   $('#bar-txt b').textContent = t.title; $('#bar-txt span').textContent = artistOf(t);
   $('#np-title').textContent = t.title; $('#np-artist').textContent = artistOf(t);
-  const link = $('#np-link'); link.hidden = !t.sc_url; if (t.sc_url) link.href = t.sc_url;
+  const link = $('#np-link'); link.hidden = !t.sc_url; if (t.sc_url) { link.href = t.sc_url; link.textContent = openLabel(t.sc_url); }
   $('#bar-fav').classList.toggle('on', !!t.fav);
   document.title = `${t.title} — ${artistOf(t)}`;
   paintRemote(t);

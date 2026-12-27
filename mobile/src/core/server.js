@@ -7,6 +7,7 @@ import { Settings } from './settings.js';
 import { Jobs } from './jobs.js';
 import { Library, UserError, sanitize, uniquePath } from './library.js';
 import * as sc from './sc.js';
+import * as ext from './ext.js';
 import * as lyrics from './lyrics.js';
 import * as stats from './stats.js';
 import * as discover from './discover.js';
@@ -295,10 +296,11 @@ route('DELETE', '/api/tracks/(\\d+)', async ({ args: [tid], q }) => {
 route('GET', '/api/audio/(\\d+)/check', async ({ args: [tid] }) => {
   // плеер не смог открыть трек: что с файлом. Чужой формат под видом mp3 сразу чиним.
   const tr = trackOr404(tid), rel = `${MUSIC}/${tr.file}`, size = await P.fs.size(rel);
-  if (size < 0) return { exists: false, sc: !!tr.sc_id };
+  const again = !!(tr.sc_id || ext.keyOf(tr.sc_url));   // можно скачать заново
+  if (size < 0) return { exists: false, sc: again };
   if (await app.lib.repairFormat(tr.id)) return { exists: true, fixed: true };
   const b = size ? await P.fs.read(rel) : null, real = b && tags.sniffExt(b);
-  return { exists: true, fixed: false, size, ext: splitPath(tr.file).ext.slice(1), real: real ? real.slice(1) : null, sc: !!tr.sc_id };
+  return { exists: true, fixed: false, size, ext: splitPath(tr.file).ext.slice(1), real: real ? real.slice(1) : null, sc: again };
 });
 
 route('POST', '/api/tracks/(\\d+)/redownload', ({ args: [tid] }) => { trackOr404(tid); return { job: app.lib.redownload(Number(tid)).id }; });
@@ -378,20 +380,29 @@ route('GET', '/api/sc/search', async ({ q }) => {
   const s = (q.q || '').trim();
   if (!s) throw new ApiError(T('Пустой запрос'));
   const limit = clamp(int(q.limit, 24), 1, 50), offset = Math.max(0, int(q.offset, 0));
-  return { results: await app.lib.scSearch(s, limit, offset) };
+  if (q.src === 'yt') { const { rows, more } = await ext.ytSearch(s, limit, offset); return { results: app.lib.viewAll(rows), more }; }
+  const results = await app.lib.scSearch(s, limit, offset);
+  return { results, more: results.length >= limit };
+});
+
+route('GET', '/api/yt/playlists', async ({ q }) => {
+  const s = (q.q || '').trim();
+  if (!s) throw new ApiError(T('Пустой запрос'));
+  return { results: await ext.ytPlaylists(s) };
+});
+
+// Для треков YouTube Music и Spotify: есть ли они на SoundCloud. Интерфейс спрашивает пачками, пока показывает список.
+route('POST', '/api/sc/check', async ({ body }) => {
+  const keys = json(body).ids;
+  return { items: await app.lib.extCheck((Array.isArray(keys) ? keys : []).filter(ext.isKey).slice(0, 25)), ytdlp: false };
 });
 
 route('GET', '/api/sc/lookup', async ({ q }) => {
   const url = (q.url || '').trim();
   if (!url) throw new ApiError(T('Вставьте ссылку'));
   const res = await app.lib.scExpand(url);
-  const items = res.tracks.map((n) => {
-    const v = sc.publicView(n);
-    const d = app.db.findDupe({ scId: n.sc_id || null, scUrl: n.url || null });
-    v.lib = d ? d.id : null;
-    return v;
-  });
-  return { kind: res.kind, title: res.title, cover: (res.cover || '').replace('-large.', '-t200x200.'), count: items.length,
+  const items = app.lib.viewAll(res.tracks);
+  return { kind: res.kind, src: ext.sourceOf(url) || 'sc', note: res.note || '', title: res.title, cover: ext.smallCover((res.cover || '').replace('-large.', '-t200x200.')), count: items.length,
     known: items.filter((i) => i.lib).length, tracks: items.slice(0, 200) };
 });
 
@@ -401,15 +412,15 @@ route('POST', '/api/sc/add', ({ body }) => {
   if (!scId && !url) throw new ApiError(T('Не указан трек'));
   const info = { sc_id: scId, title: d.title || T('Без названия'), artist: d.artist || '', album: '', duration: Number(d.duration || 0),
     cover_url: d.cover || '', url, policy: d.snip ? 'SNIP' : '', auth: '', transcodings: [] };
-  if (d.cover) info.cover_url = d.cover.replace('-t200x200.', '-large.');
+  if (d.cover) info.cover_url = ext.bigCover(d.cover.replace('-t200x200.', '-large.'));
   return { job: app.lib.enqueueSc(info).id };
 });
 
 route('POST', '/api/sc/quickadd', async ({ body }) => {
-  const s = (json(body).q || '').trim();
+  const d = json(body), s = (d.q || '').trim(), yt = d.src === 'yt';
   if (!s) throw new ApiError(T('Пустой запрос'));
-  const rows = await app.lib.searchRaw(s, 5);
-  if (!rows.length) throw new ApiError(T('На SoundCloud ничего не найдено по запросу «{0}»', s), 404);
+  const rows = yt ? (await ext.ytSearch(s, 5)).rows : await app.lib.searchRaw(s, 5);
+  if (!rows.length) throw new ApiError(yt ? T('В YouTube Music ничего не найдено по запросу «{0}»', s) : T('На SoundCloud ничего не найдено по запросу «{0}»', s), 404);
   const n = rows[0];
   return { job: app.lib.enqueueSc(n).id, title: n.title, artist: n.artist };
 });
@@ -425,7 +436,7 @@ route('POST', '/api/sc/import', ({ body }) => {
 // ---- слушать без скачивания, «Моя волна», профили
 route('POST', '/api/sc/preview', async ({ body }) => {
   const d = json(body), id = String(d.sc_id || '');
-  if (!/^\d+$/.test(id)) throw new ApiError(T('Не указан трек'));
+  if (!/^\d+$/.test(id) && !ext.isKey(id)) throw new ApiError(T('Не указан трек'));
   if (d.again) await app.lib.previews.drop(id);
   await app.lib.previews.get(id);
   return { ok: true };

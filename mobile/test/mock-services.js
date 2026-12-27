@@ -94,6 +94,8 @@ function tracksDb(base) {
     1006: t(1006, 'No Stream Neon', 'Aria Vale', 6, { tcs: 'none', art: false }),
     1007: t(1007, 'Velvet Static', 'Mono Tide', 6, { tcs: 'aac', album: 'Low Light' }),
     1008: t(1008, 'Broken Velvet', 'Mono Tide', 6, { tcs: 'aac-broken160' }),
+    1009: t(1009, 'Glass Harbour', 'Lumen Drift', 6),
+    1010: t(1010, 'Glass Harbour (slowed + reverb)', 'Lumen Drift', 6),
   };
 }
 
@@ -125,6 +127,77 @@ const NETEASE = [
 ];
 const OVH = { 'Тень\u0000Только слова': 'Paroles de la chanson Только слова par Тень\r\nпервая строка\nвторая строка' };
 
+// ---------------------------------------------------------------- YouTube Music и Spotify: только то, что читает плеер
+const YT = [   // номер, название, исполнитель, альбом, длина, обычное видео?
+  ['AAAAAAAAA01', 'Neon Rain', 'Aria Vale', 'Night Tapes', '0:06', false],
+  ['AAAAAAAAA02', 'Midnight Drive (feat. Somebody)', 'Ghost Signal', 'Roads', '0:06', false],
+  ['AAAAAAAAA03', 'Лунный кот', 'Нет Такого', 'Крыши', '0:06', false],
+  ['AAAAAAAAA04', 'Preview Only', 'Some Artist', 'Label', '3:20', false],
+  ['AAAAAAAAA05', 'Mono Tide - Velvet Static [Official Video]', 'mono uploads', '', '0:06', true],
+  ['AAAAAAAAA06', 'Glass Harbour (Live)', 'Lumen Drift', 'Live', '0:06', false],
+];
+const YT_LISTS = { PLlist000001: ['Вечерний список', [0, 1], [2, 3, 0, 5]], OLAK5uy_album: ['', [0, 1], []] };
+const SP = { trk001: ['Neon Rain', 'Aria Vale', 6000], trk002: ['Glass Harbour', 'Lumen Drift,\u00a0Mira Kell', 6000], trk003: ['Нигде нет', 'Никто', 6000],
+  trk004: ['Группа крови - Remastered 2011', 'Кино', 6000] };
+const runs = (text, extra = {}) => ({ runs: text ? [{ text, ...extra }] : [] });
+const pics = (url, width = 544) => ({ thumbnails: [{ url, width }] });
+
+function ytRow(i, base, kind = 'search') {
+  const [vid, title, artist, album, dur, video] = YT[i];
+  const watch = { navigationEndpoint: { watchEndpoint: { videoId: vid, watchEndpointMusicSupportedConfigs: { watchEndpointMusicConfig: { musicVideoType: video ? 'MUSIC_VIDEO_TYPE_OMV' : 'MUSIC_VIDEO_TYPE_ATV' } } } } };
+  const flex = [runs(title, watch)];
+  if (kind === 'search') flex.push({ runs: [artist, ' • ', album, ' • ', dur].filter(Boolean).map((text) => ({ text })) }, runs('12M plays'));
+  else if (kind === 'list') flex.push(runs(artist), runs(''));
+  else flex.push(runs(''), runs('5M plays'));   // в альбоме исполнитель написан только в шапке
+  const row = { flexColumns: flex.map((text) => ({ musicResponsiveListItemFlexColumnRenderer: { text } })), playlistItemData: { videoId: vid },
+    thumbnail: { musicThumbnailRenderer: { thumbnail: pics(`${base}/art/yt${i}=w60-h60-l90-rj`, 60) } } };
+  if (kind !== 'search') row.fixedColumns = [{ musicResponsiveListItemFixedColumnRenderer: { text: runs(dur) } }];
+  return { musicResponsiveListItemRenderer: row };
+}
+
+function youtube(p, d, base) {
+  if (p === 'search' && (d.params || '').startsWith('EgeK')) {
+    return { contents: [{ musicResponsiveListItemRenderer: { flexColumns: ['Вечерний список', 'Мира • 73K views'].map((x) => ({ musicResponsiveListItemFlexColumnRenderer: { text: runs(x) } })),
+      navigationEndpoint: { browseEndpoint: { browseId: 'VLPLlist000001' } }, thumbnail: { musicThumbnailRenderer: { thumbnail: pics(base + '/art/ytl=w544-h544') } } } }] };
+  }
+  if (p === 'search') {
+    if (d.continuation === 'more-search') return { onResponseReceivedCommands: [ytRow(4, base), ytRow(0, base)] };
+    const words = (d.query || '').toLowerCase().split(/\s+/);
+    const rows = YT.flatMap((y, i) => (words.some((w) => `${y[1]} ${y[2]}`.toLowerCase().includes(w)) ? [ytRow(i, base)] : []));
+    return { contents: { musicShelfRenderer: { contents: rows, continuations: words.includes('all') ? [{ nextContinuationData: { continuation: 'more-search' } }] : [] } } };
+  }
+  if (p === 'browse' && d.continuation) return { onResponseReceivedActions: YT_LISTS[d.continuation][2].map((i) => ytRow(i, base, 'list')) };
+  if (p === 'browse') {
+    const id = d.browseId || '';
+    if (id === 'MPREalbum') {
+      return { header: { musicResponsiveHeaderRenderer: { title: runs('Night Tapes'), straplineTextOne: runs('Aria Vale'), thumbnail: pics(base + '/art/alb=w544-h544') } },
+        contents: { musicShelfRenderer: { contents: [ytRow(0, base, 'album')] } } };
+    }
+    const l = YT_LISTS[id.slice(2)];
+    if (!l) return { contents: {} };
+    const out = { contents: { musicPlaylistShelfRenderer: { contents: l[1].map((i) => ytRow(i, base, 'list')) } } };
+    if (l[2].length) out.contents.musicPlaylistShelfRenderer.contents.push({ continuationItemRenderer: { continuationEndpoint: { continuationCommand: { token: id.slice(2) } } } });
+    if (l[0]) out.header = { musicResponsiveHeaderRenderer: { title: runs(l[0]), thumbnail: pics(base + '/art/ytl=w544-h544') } };
+    else out.menu = { browseEndpoint: { browseId: 'MPREalbum' } };
+    return out;
+  }
+  const y = YT.find((x) => x[0] === d.videoId);
+  return { contents: y ? [{ playlistPanelVideoRenderer: { videoId: y[0], title: runs(y[1]), lengthText: runs(y[4]), longBylineText: runs(`${y[2]} • ${y[3]} • 2020`), thumbnail: pics(base + '/art/yt=w544-h544') } }] : [] };
+}
+
+function spotify(kind, xid, base) {
+  const item = (k) => ({ uri: 'spotify:track:' + k, title: SP[k][0], subtitle: SP[k][1], duration: SP[k][2] });
+  const art = { image: [{ url: base + '/art/sp-small', maxWidth: 64 }, { url: base + '/art/sp-big', maxWidth: 640 }] };
+  let e = null;
+  if (kind === 'track' && SP[xid]) e = { name: SP[xid][0], artists: SP[xid][1].split(',').map((a) => ({ name: a.trim() })), duration: SP[xid][2], visualIdentity: art, trackList: [] };
+  else if (xid === 'mix1') e = { name: 'Утро', coverArt: { sources: [{ url: base + '/art/sp-big' }] }, trackList: [...['trk001', 'trk002', 'trk003', 'trk004'].map(item), { uri: 'spotify:episode:ep1', title: 'Подкаст', subtitle: 'x', duration: 1 }] };
+  else if (xid === 'none1') e = { name: 'Пусто', trackList: [item('trk003')] };
+  else if (xid === 'big1') e = { name: 'Большой', trackList: Array.from({ length: 100 }, (_, i) => ({ uri: 'spotify:track:t' + String(i).padStart(5, '0'), title: 'T' + i, subtitle: 'A', duration: 1000 })) };
+  else if (xid === 'alb1') e = { name: 'Glass', visualIdentity: art, trackList: [item('trk002')] };
+  const pageProps = e ? { state: { data: { entity: e } } } : { status: 404 };
+  return `<html><script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps } })}</script></html>`;
+}
+
 function handler(req, res) {
   const u = new URL(req.url, 'http://x');
   const q = Object.fromEntries(u.searchParams);
@@ -138,6 +211,13 @@ function handler(req, res) {
     res.end(data);
   };
   let m;
+  if (req.method === 'POST') {
+    let body = '';
+    req.on('data', (x) => { body += x; });
+    req.on('end', () => (CTL.yt_fail ? out(CTL.yt_fail, {}) : p.startsWith('/youtubei/v1/') ? out(200, youtube(p.split('/').pop(), JSON.parse(body), base)) : out(404, {})));
+    return undefined;
+  }
+  if ((m = /^\/embed\/(\w+)\/(\w+)$/.exec(p))) return out(200, spotify(m[1], m[2], base), 'text/html');
   // ---- сайт
   if (p === '/') return out(200, '<html><script crossorigin src="/assets/a.js"></script><script crossorigin src="/assets/b.js"></script></html>', 'text/html');
   if (p === '/assets/a.js') return out(200, 'var x=1;', 'application/javascript');

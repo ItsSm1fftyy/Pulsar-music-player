@@ -87,7 +87,7 @@ export class DB {
       return;
     }
     for (const t of d.tracks || []) this.tracks.set(t.id, { ...DEFAULTS, ...t });
-    for (const p of d.playlists || []) this.pls.set(p.id, { sc_url: null, created: 0, items: [], ...p });
+    for (const p of d.playlists || []) this.pls.set(p.id, { sc_url: null, created: 0, items: [], missing: [], ...p });
     for (const [id, artist, verdict, ts] of d.heard || []) this.heard.set(id, { artist, verdict, ts });
     this.nextTrack = Math.max(d.nextTrack || 1, ...[...this.tracks.keys()].map((x) => x + 1), 1);
     this.nextPl = Math.max(d.nextPl || 1, ...[...this.pls.keys()].map((x) => x + 1), 1);
@@ -205,19 +205,22 @@ export class DB {
   // ---- плейлисты
   playlists() {
     return [...this.pls.values()].sort((a, b) => (a.created - b.created) || (a.id - b.id))
-      .map((p) => ({ id: p.id, name: p.name, sc_url: p.sc_url, tracks: [...p.items].sort((a, b) => a.pos - b.pos).map((x) => x.t) }));
+      .map((p) => ({ id: p.id, name: p.name, sc_url: p.sc_url, missing: p.missing, tracks: [...p.items].sort((a, b) => a.pos - b.pos).map((x) => x.t) }));
   }
 
   playlist(id) { const p = this.pls.get(Number(id)); return p ? { id: p.id, name: p.name, sc_url: p.sc_url } : null; }
 
   addPlaylist(name, scUrl = null) {
     const id = this.nextPl++;
-    this.pls.set(id, { id, name, sc_url: scUrl, created: now(), items: [] });
+    this.pls.set(id, { id, name, sc_url: scUrl, created: now(), items: [], missing: [] });
     this._changed();
     return id;
   }
 
   renamePlaylist(id, name) { const p = this.pls.get(id); if (p) { p.name = name; this._changed(); } }
+
+  // Треки импорта из другого каталога, которых нет на SoundCloud: [{ title, artist, url }]
+  setMissing(id, rows) { const p = this.pls.get(id); if (p) { p.missing = rows; this._changed(); } }
 
   deletePlaylist(id) { this.pls.delete(id); this._changed(); }
 

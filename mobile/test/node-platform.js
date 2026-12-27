@@ -19,9 +19,9 @@ export function nodePlatform(root) {
     async rmdir(dir) { await fs.rm(abs(dir), { recursive: true, force: true }); },
   };
   const http = {
-    async request({ url, method = 'GET', headers = {}, type = 'text', timeout = 25000 }) {
+    async request({ url, method = 'GET', headers = {}, json, type = 'text', timeout = 25000 }) {
       let r;
-      try { r = await fetch(url, { method, headers, signal: AbortSignal.timeout(timeout), redirect: 'follow' }); } catch (e) { throw new NetError(e.message); }
+      try { r = await fetch(url, { method, headers, body: json ? JSON.stringify(json) : undefined, signal: AbortSignal.timeout(timeout), redirect: 'follow' }); } catch (e) { throw new NetError(e.message); }
       const h = {};
       r.headers.forEach((v, k) => { h[k.toLowerCase()] = v; });
       let data;

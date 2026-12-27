@@ -31,7 +31,7 @@ class Job {
 
   view() {
     return { id: this.id, kind: this.kind, title: this.title, state: this.state, progress: this.progress, stage: this.stage,
-      error: this.error, playlist: this.meta.playlist ?? null, sc_id: this.meta.sc_id ?? null, dupe: !!this.meta.dupe,
+      error: this.error, playlist: this.meta.playlist ?? null, sc_id: this.meta.sc_id ?? null, dupe: !!this.meta.dupe, missing: this.meta.missing || 0,
       track: Number.isInteger(this.result) ? this.result : null };
   }
 }

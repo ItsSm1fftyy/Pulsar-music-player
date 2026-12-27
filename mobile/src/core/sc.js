@@ -20,16 +20,16 @@ const cid = { v: null, pending: null };
 export const USER_SUB = { tracks: 'tracks', likes: 'likes', 'popular-tracks': 'toptracks', reposts: 'reposts' };
 
 // Запрос, который ведёт себя как urllib.request.urlopen: 4xx и 5xx — исключение HttpError
-async function open(url, extra, type = 'text', timeout = 25000) {
-  const r = await P.http.request({ url, headers: { ...headers(), ...(extra || {}) }, type, timeout });
+async function open(url, extra, type = 'text', timeout = 25000, post = {}) {
+  const r = await P.http.request({ url, headers: { ...headers(), ...(extra || {}) }, type, timeout, ...post });
   if (r.status >= 400) throw new HttpError(r.status, url);
   return r;
 }
 
 // Сетевую ошибку помечаем: очередь задач сама повторит такую загрузку чуть позже
-const netError = (msg) => { const e = new SCError(msg); e.net = true; return e; };
+export const netError = (msg) => { const e = new SCError(msg); e.net = true; return e; };
 
-async function retry(fn, tries = 4) {
+async function retry(fn, name = 'SoundCloud', tries = 4) {
   let last = null;
   for (let i = 0; i < tries; i++) {
     try {
@@ -43,11 +43,15 @@ async function retry(fn, tries = 4) {
     }
     if (i < tries - 1) await sleep(last instanceof NetError ? 1000 * 2 ** i : 600 * (i + 1));   // сеть: 1, 2, 4 с
   }
-  const msg = T('Нет связи с SoundCloud: {0}', last && last.message);
+  const msg = T('Нет связи с {0}: {1}', name, last && last.message);
   throw last instanceof NetError ? netError(msg) : new SCError(msg);
 }
 
-export const fetchText = (url, extra) => retry(async () => (await open(url, extra, 'text')).data);
+export const fetchText = (url, extra, name) => retry(async () => (await open(url, extra, 'text')).data, name);
+// POST с JSON в теле, ответ тоже JSON
+export const fetchPost = (url, json, extra, name) => retry(async () => (await open(url, { 'Content-Type': 'application/json', ...extra }, 'json', 25000, { method: 'POST', json })).data, name);
+// Куда ведёт короткая ссылка
+export const finalUrl = async (url) => (await open(url, null, 'text')).url || url;
 export const fetchBytes = (url) => retry(async () => (await open(url, null, 'bytes')).data);
 
 // ---------------------------------------------------------------- client_id
@@ -112,7 +116,7 @@ export async function api(path, params = {}) {
 
 // ---------------------------------------------------------------- модель трека
 // «Артист - Трек» из названия, иначе артист из метаданных или автор загрузки
-function splitTitle(title, uploader, metaArtist = '') {
+export function splitTitle(title, uploader, metaArtist = '') {
   for (const sep of [' - ', ' – ', ' — ']) {
     const i = title.indexOf(sep);
     if (i >= 0) {
@@ -149,7 +153,7 @@ export function normTrack(t) {
 // Что отдаём интерфейсу: без служебных ссылок на потоки
 export function publicView(n) {
   let cover = n.cover_url || '';
-  if (cover) cover = cover.replace('-large.', '-t200x200.');
+  if (cover) cover = cover.replace('-large.', '-t200x200.').replace('=w544-h544', '=w226-h226');
   return { sc_id: n.sc_id, title: n.title, artist: n.artist || '', duration: n.duration || 0, cover, url: n.url || '',
     plays: n.plays || 0, snip: n.policy === 'SNIP' };
 }
@@ -325,6 +329,7 @@ const SIZE_RE = /-(large|t\d+x\d+)\.(jpg|jpeg|png)/i;
 export function coverVariants(coverUrl) {
   if (!coverUrl) return [null, null];
   if (SIZE_RE.test(coverUrl)) return [coverUrl.replace(SIZE_RE, '-t500x500.$2'), coverUrl.replace(SIZE_RE, '-t300x300.$2')];
+  if (/=w\d+-h\d+/.test(coverUrl)) return [544, 300].map((n) => coverUrl.replace(/=w\d+-h\d+/, `=w${n}-h${n}`));   // обложки YouTube Music
   return [coverUrl, coverUrl];
 }
 
@@ -372,7 +377,7 @@ export async function download(info, rel, meta = {}, progress = null, cancelled 
       throw e;
     }
   }
-  if (last && (last.net || last instanceof NetError)) throw netError(last.net ? last.message : T('Нет связи с SoundCloud: {0}', last.message));
+  if (last && (last.net || last instanceof NetError)) throw netError(last.net ? last.message : T('Нет связи с {0}: {1}', 'SoundCloud', last.message));
   throw new SCError(T('Не удалось скачать поток: {0}', last && last.message));
 }
 

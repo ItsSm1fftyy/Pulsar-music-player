@@ -9,7 +9,7 @@
 //   exists(rel) → bool                      size(rel) → число байт или -1
 //   list(dir) → [имена]                     mkdir(dir)    rmdir(dir)
 //
-// P.http.request({ url, method, headers, type: 'text' | 'json' | 'bytes', timeout })
+// P.http.request({ url, method, headers, json, type: 'text' | 'json' | 'bytes', timeout })   (json — объект, который уйдёт телом POST)
 //   → { status, headers (ключи в нижнем регистре), data, url (адрес после переадресаций) }
 //   Ошибки HTTP (4xx, 5xx) не бросает: решает вызывающий. При обрыве связи бросает NetError.
 export const P = {
