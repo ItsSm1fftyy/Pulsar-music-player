@@ -12,7 +12,7 @@
 |---|---|---|
 | **Windows** | [Velvet-Needle-1.4.5-PC.zip](https://github.com/ItsSm1fftyy/Pulsar-music-player/releases/download/v1.4.5/Velvet-Needle-1.4.5-PC.zip) | [Python](https://www.python.org/downloads/) 3.8 или новее, Chrome или Firefox |
 | **macOS, Linux** | тот же архив | то же самое |
-| **Android** | [Velvet-Needle-1.4.5.apk](https://github.com/ItsSm1fftyy/Pulsar-music-player/releases/download/v1.4.5/Velvet-Needle-1.4.5.apk) | Android 8.0 или новее |
+| **Android** | [Velvet-Needle-1.5.0.apk](https://github.com/ItsSm1fftyy/Pulsar-music-player/releases/download/v1.5.0/Velvet-Needle-1.5.0.apk) | Android 8.0 или новее |
 
 Все версии и список изменений: [Releases](https://github.com/ItsSm1fftyy/Pulsar-music-player/releases).
 
