@@ -1774,3 +1774,12 @@ body[data-viz="bars"] #bars, body[data-viz="mirror"] #bars, body[data-viz="area"
 .pl-lost b, .pl-lost span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .875rem; }
 .pl-lost b { font-weight: 500; color: var(--dim); }
 .pl-lost span { color: var(--faint); }
+
+/* место островка поверх окон: шесть точек на маленьком экране */
+.ov-pos { display: grid; grid-template-columns: repeat(3, 1fr); align-content: space-between; width: 9.5rem; height: 5.4rem; padding: .3rem; border: 1px solid var(--line); border-radius: .7rem; background: color-mix(in srgb, var(--fg) 4%, transparent); }
+.ov-pos button { display: grid; place-items: center; width: 100%; height: 1.75rem; border-radius: .45rem; }
+.ov-pos button::before { content: ''; width: 1.7rem; height: .5rem; border-radius: 1rem; background: color-mix(in srgb, var(--fg) 22%, transparent); transition: background-color .15s; }
+.ov-pos button:hover::before { background: color-mix(in srgb, var(--fg) 45%, transparent); }
+.ov-pos button.on::before { background: var(--a); }
+#settings .s-row:has(> .ov-pos) > .lab { align-self: end; }
+#settings .s-row:has(> .ov-pos) > .desc { align-self: start; }

@@ -306,18 +306,48 @@ function islandColorRow() {
     h('label', { class: 'color is-pick' }, pick, T('Свой цвет')));
   return el;
 }
-function tabIsland() {
+// Место островка поверх окон: шесть мест кнопками, а мышью — куда угодно вдоль любого края
+const OV_POS = [['t', 0, T('Слева сверху')], ['t', .5, T('Сверху по центру')], ['t', 1, T('Справа сверху')],
+  ['b', 0, T('Слева снизу')], ['b', .5, T('Снизу по центру')], ['b', 1, T('Справа снизу')]];
+function ovPlace() {
+  const c = C(), side = c.ovEdge === 'l' || c.ovEdge === 'r';
+  // угол у левого и правого края — тот же угол, что у верхнего и нижнего
+  const [e, f] = side && (c.ovF === 0 || c.ovF === 1) ? [c.ovF ? 'b' : 't', c.ovEdge === 'r' ? 1 : 0] : [c.ovEdge, c.ovF];
+  const el = h('div', { class: 'ov-pos', role: 'group', 'aria-label': T('Место на экране') });
+  for (const [pe, pf, l] of OV_POS) {
+    el.append(h('button', { type: 'button', title: l, 'aria-label': l, class: pe === e && pf === f ? 'on' : '', onclick: (ev) => {
+      setCfg({ ovEdge: pe, ovF: pf }); [...el.children].forEach((b) => b.classList.toggle('on', b === ev.currentTarget));
+    } }));
+  }
+  return el;
+}
+function overlayRows(all) {
+  if (!S.overlay) return [];
+  const rows = [head(T('Поверх всех окон')),
+    inline('monitor', T('Островок на рабочем столе'), T('Маленькая плашка у края экрана, видна поверх любых программ. Наведите мышь, и появятся кнопки и перемотка. Перетащите, и она прилипнет к другому краю.'), sw('ovOn', () => { if (!all) rebuild(); }))];
+  if (!C().ovOn && !all) return rows;
+  return [...rows,
+    row('line', T('Что показывать'), T('При наведении название, исполнитель и кнопки видны всегда.'), seg('ovMode', [['mini', T('Только обложка'), 'disc'], ['track', T('Трек'), 'music'], ['line', T('Строка песни'), 'lyrics']])),
+    row('swap', T('Место на экране'), T('Или просто перетащите островок мышью.'), ovPlace()),
+    row('zoom', T('Размер'), null, seg('ovSize', [['s', T('Мельче')], ['m', T('Обычный')], ['l', T('Крупнее')]])),
+    rangeRow('drop', T('Непрозрачность'), 'ovOpacity', 30, 100, 2, pct, T('Цвет общий с островком в плеере, выбирается ниже. При наведении плашка становится плотной.')),
+    inline('eye', T('Прятать, пока открыт плеер'), T('Островок появляется, когда вы переключились на другую программу или свернули плеер.'), sw('ovAway')),
+    inline('expand', T('Прятать во весь экран'), T('Не показывать поверх игр и видео на весь экран.'), sw('ovFull')),
+    inline('tap', T('Не мешать мыши'), T('Нажатия проходят сквозь островок. Кнопки и перетаскивание тогда не работают.'), sw('ovPass'))];
+}
+function tabIsland(all) {
   const g = h('div', { class: 's-group' });
   g.append(head(T('Динамический островок')),
     inline('island', T('Включить островок'), T('Плашка вверху экрана. В караоке показывает время и дату. На главном экране — обложку и название трека, по нажатию раскрывается.'), sw('island')),
     inline('mic', T('В караоке'), T('Время и дата на экране «Сейчас играет». При наведении островок немного увеличивается.'), sw('islandNP')),
     inline('home', T('На главном экране'), T('Когда караоке закрыто, островок переезжает туда, где выбрано ниже, и показывает обложку и название.'), sw('islandMain')),
+    ...overlayRows(all),
     head(T('Где стоит')),
     row('mic', T('В караоке'), null, seg('islandPosNP', [['tl', T('Слева сверху'), 'alignl'], ['tc', T('Сверху по центру'), 'alignc'], ['bc', T('Снизу над плеером'), 'player']])),
     row('home', T('На главном экране'), null, seg('islandPosMain', [['tc', T('Сверху по центру'), 'alignc'], ['tr', T('Справа сверху'), 'alignr'], ['bc', T('Снизу над плеером'), 'player']])),
     head(T('Вид')),
     islandColorRow(),
-    row('zoom', T('Размер'), null, seg('islandSize', [['s', T('Меньше')], ['m', T('Обычный')], ['l', T('Крупнее')]])),
+    row('zoom', T('Размер'), null, seg('islandSize', [['s', T('Мельче')], ['m', T('Обычный')], ['l', T('Крупнее')]])),
     inline('seekbar', T('Полоска прогресса'), T('Тонкая линия по нижнему краю показывает, сколько трека прошло.'), sw('islandProgress')),
     inline('wave', T('Эквалайзер'), T('Прыгающие полоски, пока играет музыка.'), sw('islandEq')),
     head(T('Поведение')),
@@ -565,5 +595,6 @@ export function openSettings(on) {
   document.body.classList.toggle('s-open', open);
 }
 export const isOpen = () => $('#settings').classList.contains('open');
+export const tabNow = () => tab;
 export function showTab(k) { tab = k; if (isOpen()) build(); }
 export const apply = (p) => X.setCfg(p);  // для проверок и внешних вызовов: то же, что переключить настройку руками

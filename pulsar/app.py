@@ -12,7 +12,7 @@ import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import clips, config, core, discover, db as dbmod, ext, i18n, jobs as jobsmod, launcher, lyrics, sc, stats, tags, ytdlp
+from . import clips, config, core, discover, db as dbmod, ext, i18n, jobs as jobsmod, launcher, lyrics, overlay, sc, stats, tags, ytdlp
 
 mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("font/woff", ".woff")
@@ -302,7 +302,7 @@ def ping(h):
 @route("GET", r"/api/state")
 def state(h):
     h.json({"tracks": APP.db.public_tracks(), "playlists": APP.db.playlists(),
-            "settings": APP.settings.all(), "rev": APP.rev()})
+            "settings": APP.settings.all(), "rev": APP.rev(), "overlay": overlay.SUPPORTED})
 
 
 @route("GET", r"/api/jobs")
@@ -345,6 +345,23 @@ def settings_save(h):
     APP.settings.replace(h.json_body())
     APP.jobs.retune()  # могла измениться настройка «одновременных загрузок»
     h.json({"ok": True})
+
+
+# островок поверх всех окон: страница присылает трек и вид, нажатия забирает долгим запросом (см. overlay.py)
+@route("POST", r"/api/overlay")
+def overlay_state(h):
+    d = h.json_body()
+    overlay.HUB.update(str(d.get("client") or "")[:40], d)
+    h.json({"ok": overlay.SUPPORTED})
+
+
+@route("GET", r"/api/overlay/events")
+def overlay_events(h):
+    try:
+        since = int(h.q.get("v") or 0)
+    except ValueError:
+        since = 0
+    h.json(overlay.HUB.events(h.q.get("client", "")[:40], since))
 
 
 @route("POST", r"/api/shutdown")
