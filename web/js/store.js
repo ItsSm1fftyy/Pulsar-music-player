@@ -6,6 +6,7 @@ import { t as T } from './i18n.js';
 export const S = {
   tracks: [], byId: new Map(), playlists: [], settings: {}, rev: 0,
   jobs: [], jobsActive: 0, cur: null,
+  overlay: false,  // умеет ли система островок поверх всех окон (пока только Windows)
   remote: new Map(),  // треки с SoundCloud, которые слушают без скачивания (id вида «sc:123»)
 };
 
@@ -17,6 +18,7 @@ export async function refresh() {
   S.playlists = d.playlists;
   S.rev = d.rev;
   S.settings = d.settings || {};
+  S.overlay = !!d.overlay;
   if (S.cur) S.cur = S.byId.get(S.cur.id) || S.cur;
   bus.emit('library');
   return d;

@@ -19,6 +19,7 @@ import * as browse from './browse.js';
 import * as remote from './remote.js';
 import * as wallpaper from './wallpaper.js';
 import * as island from './island.js';
+import * as overlay from './overlay.js';
 import * as clip from './clip.js';
 import * as npcards from './npcards.js';
 import * as beat from './beat.js';
@@ -153,7 +154,7 @@ async function paintBgImage() {
   if (bgPainted === key) el.style.backgroundImage = `url("${src}")`;
 }
 
-const wantLyrics = () => { const c = theme.current(); return c.lyricsOn || c.lyricsBar || island.wantsLyrics(); };
+const wantLyrics = () => { const c = theme.current(); return c.lyricsOn || c.lyricsBar || island.wantsLyrics() || overlay.wantsLyrics(); };
 function ensureLyrics() {
   const t = player.track();
   if (t && wantLyrics() && lyrics.LY.id !== t.id) lyrics.loadFor(t);
@@ -446,6 +447,7 @@ function onCfg(p) {
   if ('timeMode' in p) bus.emit('frame', audio.currentTime, audio.duration);
   if (Object.keys(p).some((k) => k.startsWith('wp')) || 'bgStyle' in p || 'lowRam' in p || 'theme' in p || 'cA' in p || 'cB' in p || 'cFg' in p || 'dynamic' in p) wallpaper.sync();
   if (Object.keys(p).some((k) => k.startsWith('island')) || 'lowRam' in p) { island.sync(); ensureLyrics(); }
+  if (Object.keys(p).some((k) => /^(ov|island|theme|c[A-Z]|dynamic|lyricsPlain|anim)/.test(k))) { overlay.sync(); if ('ovOn' in p || 'ovMode' in p) ensureLyrics(); }
   if (Object.keys(p).some((k) => k.startsWith('clip')) || 'lowRam' in p) clip.sync();
   if ('barStyle' in p || 'navLabels' in p || 'sideStyle' in p) requestAnimationFrame(() => viz.sizeCanvases());
   if (Object.keys(p).some((k) => k.startsWith('np')) || 'lowRam' in p) { npcards.sync(); requestAnimationFrame(() => { viz.fitNP(); viz.sizeCanvases(); }); }
@@ -626,6 +628,7 @@ async function boot() {
   browse.setRouter(go);
   wireBar(); wireDrop(); wireHotkeys(); initJobs(); buildNPTools();
   wallpaper.init(); island.init({ openNP, isNPOpen: () => $('#np').classList.contains('open') }); clip.init(); beat.init();
+  overlay.init({ setCfg, onMoved: () => { if (settings.tabNow() === 'island') settings.rebuild(); } });
   npcards.init({ menu: (t, x, y) => views.trackMenu(t, x, y, routeNow) });
   lyrics.attach();
   fxpanel.init({ setCfg, refreshRows: () => views.refreshCurrentRow() });

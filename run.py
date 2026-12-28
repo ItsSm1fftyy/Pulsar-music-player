@@ -10,7 +10,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from pulsar import app, config, launcher  # noqa: E402
+from pulsar import app, config, launcher, overlay  # noqa: E402
 
 
 def running_instance(port):
@@ -60,6 +60,7 @@ def main():
                 break
     except KeyboardInterrupt:
         pass
+    overlay.HUB.stop()
     srv.shutdown()
     print("Velvet Needle остановлен.")
 

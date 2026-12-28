@@ -53,7 +53,7 @@ function plainLines(text, dur) {
   return rows.map((s, i) => ({ t: from + (span * i) / Math.max(1, rows.length), text: s }));
 }
 
-const effOff = () => (track() ? track().lyr_off || 0 : 0) - LY.lrcOff;
+export const effOff = () => (track() ? track().lyr_off || 0 : 0) - LY.lrcOff;
 
 async function fetchLyrics(t) {
   if (cache.has(t.id)) return cache.get(t.id);

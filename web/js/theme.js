@@ -34,6 +34,8 @@ export const DEFAULTS = {
   // динамический островок
   island: false, islandNP: true, islandMain: true, islandClick: 'mini', islandMode: 'expand', islandDate: 'full', islandSec: false,
   islandPosNP: 'tl', islandPosMain: 'tc', islandColor: 'black', islandHex: '#2b2140', islandSize: 'm', islandProgress: true, islandEq: true,
+  // островок поверх всех окон: у какого края стоит (t, b, l, r), место вдоль края от 0 до 1 и экран
+  ovOn: false, ovMode: 'track', ovSize: 'm', ovOpacity: 92, ovEdge: 'b', ovF: 1, ovMon: '', ovAway: true, ovFull: true, ovPass: false,
   lyricsBlurNext: 0, lyricsBlurPast: 0, lyricsWeight: 600, lyricsGap: 32, lyricsGlow: false, timeMode: 'elapsed',
   // ключевое слово в каждой строке текста другим цветом
   lyricsKey: false, lyricsKeyColor: 'accent', lyricsKeyHex: '#ffd23f',
