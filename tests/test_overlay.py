@@ -116,6 +116,49 @@ if o.SUPPORTED:
     call("POST", "/api/overlay", {**BASE, "full": False})
     time.sleep(0.5)
     ok("настройка выключена: островок и поверх игры", w.shown)
+    # игра сама встала поверх всех, как делают многие полноэкранные игры
+    game = []
+
+    def host_game():
+        game.append(o.U.CreateWindowExW(o.EX_TOPMOST | o.EX_TOOL | o.EX_NOACTIVATE | o.EX_LAYERED | o.EX_THROUGH, "Static", "", o.WS_POPUP,
+                                        *w.screen[:2], w.screen[2] - w.screen[0], w.screen[3] - w.screen[1], None, None, None, None))
+        o.U.SetWindowPos(game[0], o.W.HWND(-1), 0, 0, 0, 0, 0x1 | 0x2 | 0x10 | 0x40)  # без картинки: слоистое окно без содержимого не видно
+        msg = o.W.MSG()
+        while o.U.GetMessageW(o.C.byref(msg), None, 0, 0) > 0:
+            o.U.DispatchMessageW(o.C.byref(msg))
+
+    def above(a, b):
+        while a:
+            a = o.U.GetWindow(a, 2)
+            if a == b:
+                return True
+        return False
+    o.U.GetForegroundWindow = lambda: w.hwnd  # впереди пока не игра
+    call("POST", "/api/overlay", BASE)
+    time.sleep(0.2)
+    threading.Thread(target=host_game, daemon=True).start()
+    time.sleep(0.15)
+    ok("игра закрыла островок собой", above(game[0], w.hwnd))
+    o.U.GetForegroundWindow = lambda: game[0]
+    call("POST", "/api/overlay", BASE)
+    time.sleep(0.8)
+    ok("через миг островок снова сверху", above(w.hwnd, game[0]))
+    info = o.U.GetCursorInfo
+
+    def cursor(shown):
+        def fn(p):
+            p._obj.flags = shown
+            return True
+        o.U.GetCursorInfo = fn
+    through = lambda: bool(o.U.GetWindowLongW(w.hwnd, -20) & o.EX_THROUGH)  # noqa: E731
+    cursor(0)
+    time.sleep(0.8)
+    ok("игра спрятала курсор: нажатия идут в игру", through())
+    cursor(1)
+    time.sleep(0.8)
+    ok("в меню игры курсор есть: кнопки островка работают", not through())
+    o.U.GetCursorInfo = info
+    o.U.PostMessageW(game[0], 0x12, 0, 0)
     o.U.DestroyWindow(full)
     # подставное окно плеера: класс как у Firefox, заголовок как у страницы
     proc = o.WNDPROC(o.U.DefWindowProcW)

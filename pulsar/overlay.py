@@ -185,6 +185,9 @@ if SUPPORTED:
     class TRACK(C.Structure):
         _fields_ = [("size", W.DWORD), ("flags", W.DWORD), ("hwnd", W.HWND), ("time", W.DWORD)]
 
+    class CURSORINFO(C.Structure):
+        _fields_ = [("size", W.DWORD), ("flags", W.DWORD), ("cursor", W.HANDLE), ("pt", W.POINT)]
+
     class GPINPUT(C.Structure):
         _fields_ = [("ver", C.c_uint32), ("cb", P), ("no_thread", W.BOOL), ("no_codecs", W.BOOL)]
 
@@ -213,13 +216,14 @@ if SUPPORTED:
         ("SetWindowLongW", W.LONG, [W.HWND, I, W.LONG]), ("GetDC", W.HDC, [W.HWND]), ("ReleaseDC", I, [W.HWND, W.HDC]),
         ("UpdateLayeredWindow", W.BOOL, [W.HWND, W.HDC, C.POINTER(W.POINT), C.POINTER(W.SIZE), W.HDC, C.POINTER(W.POINT), W.DWORD,
                                          C.POINTER(BLEND), W.DWORD]),
+        ("GetCursorInfo", W.BOOL, [C.POINTER(CURSORINFO)]), ("GetWindow", W.HWND, [W.HWND, W.UINT]),
         ("GetCursorPos", W.BOOL, [C.POINTER(W.POINT)]), ("SetCapture", W.HWND, [W.HWND]), ("ReleaseCapture", W.BOOL, []),
         ("TrackMouseEvent", W.BOOL, [C.POINTER(TRACK)]), ("LoadCursorW", W.HANDLE, [W.HINSTANCE, P]), ("SetCursor", W.HANDLE, [W.HANDLE]),
         ("MonitorFromPoint", W.HANDLE, [W.POINT, W.DWORD]), ("GetMonitorInfoW", W.BOOL, [W.HANDLE, C.POINTER(MONITORINFO)]),
         ("EnumDisplayMonitors", W.BOOL, [W.HDC, C.POINTER(W.RECT), MONPROC, W.LPARAM]), ("GetForegroundWindow", W.HWND, []),
         ("GetWindowRect", W.BOOL, [W.HWND, C.POINTER(W.RECT)]), ("GetClassNameW", I, [W.HWND, W.LPWSTR, I]),
         ("GetWindowTextW", I, [W.HWND, W.LPWSTR, I]), ("EnumWindows", W.BOOL, [ENUMPROC, W.LPARAM]), ("IsWindowVisible", W.BOOL, [W.HWND]),
-        ("IsIconic", W.BOOL, [W.HWND]), ("SetForegroundWindow", W.BOOL, [W.HWND]), ("FindWindowExW", W.HWND, [W.HWND, W.HWND, W.LPCWSTR, W.LPCWSTR]),
+        ("IsIconic", W.BOOL, [W.HWND]), ("SetForegroundWindow", W.BOOL, [W.HWND]),
         ("CreatePopupMenu", W.HANDLE, []),
         ("AppendMenuW", W.BOOL, [W.HANDLE, W.UINT, P, W.LPCWSTR]), ("DestroyMenu", W.BOOL, [W.HANDLE]),
         ("SetWinEventHook", W.HANDLE, [W.DWORD, W.DWORD, W.HMODULE, HOOKPROC, W.DWORD, W.DWORD, W.DWORD]), ("UnhookWinEvent", W.BOOL, [W.HANDLE]),
@@ -316,7 +320,7 @@ if SUPPORTED:
             self.want_p = self.want_vis = 0
             self.cw = 0.0                    # ширина свёрнутого островка, меняется плавно
             self.off = (0.0, 0.0, 1.0)       # доезд до края после перетаскивания: сдвиг и сколько прошло
-            self.hover = self.shown = self.through = False
+            self.hover = self.shown = self.through = self.game = False
             self.hover_at = self.leave_at = self.last = self.top_at = 0.0
             self.down = self.drag = None
             self.hot, self.key, self.cover_raw = "", None, None
@@ -341,7 +345,7 @@ if SUPPORTED:
             if not self.hwnd:
                 raise C.WinError(C.get_last_error())
             # Windows сама сообщает, что вперёд вышло другое окно: островок прячется и появляется сразу, без опроса
-            self.on_front = HOOKPROC(lambda *_: self.hwnd and self.tick())
+            self.on_front = HOOKPROC(lambda *_: self.hwnd and self.tick(check=True))
             self.hook = U.SetWinEventHook(3, 3, None, self.on_front, 0, 0, 2)
 
         def free(self):
@@ -651,16 +655,33 @@ if SUPPORTED:
             # новый трек: заголовок окна меняется чуть позже, чем страница его присылает
             return bool(fg) and fg == self.front and now - self.win_at < 1
 
-        def under_taskbar(self):
-            """Панель задач, которая прячется сама, выехала на островок: пусть остаётся сверху, там часы и значки."""
+        def covered(self):
+            """Островок закрыло другое окно «поверх всех» (так делают многие игры): пора подняться выше. Меню и панель
+            задач, которая прячется сама, не перекрываем: они на экране недолго, и там часы и значки."""
             (x, y), (w, h) = self.xy, self.wh
-            for name in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd"):
-                bar, r = U.FindWindowExW(None, None, name, None), W.RECT()
-                while bar:
-                    if U.GetWindowRect(bar, C.byref(r)) and r.left < x + w and r.right > x and r.top < y + h and r.bottom > y:
-                        return True
-                    bar = U.FindWindowExW(None, bar, name, None)
-            return False
+            other, r, name, found = U.GetWindow(self.hwnd, 3), W.RECT(), C.create_unicode_buffer(64), False
+            while other:
+                if U.IsWindowVisible(other) and U.GetWindowRect(other, C.byref(r)) and r.left < x + w and r.right > x and r.top < y + h and r.bottom > y:
+                    U.GetClassNameW(other, name, 64)
+                    if name.value in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd", "#32768"):
+                        return False
+                    found = True
+                other = U.GetWindow(other, 3)
+            return found
+
+        def cursor_hidden(self):
+            info = CURSORINFO(C.sizeof(CURSORINFO))
+            return bool(U.GetCursorInfo(C.byref(info))) and not info.flags & 1
+
+        def pass_mouse(self, on):
+            """Пропускать ли нажатия сквозь островок."""
+            if on == self.through:
+                return
+            self.through = on
+            ex = U.GetWindowLongW(self.hwnd, -20)
+            U.SetWindowLongW(self.hwnd, -20, ex | EX_THROUGH if on else ex & ~EX_THROUGH)
+            if on:
+                self.hover, self.want_p, self.hot = False, 0, ""
 
         def open_player(self):
             found = []
@@ -687,19 +708,16 @@ if SUPPORTED:
             if not self.drag:
                 self.find_monitor()
             self.load_cover(st["cover"])
-            if st["pass"] != self.through:
-                self.through = st["pass"]
-                ex = U.GetWindowLongW(self.hwnd, -20)
-                U.SetWindowLongW(self.hwnd, -20, ex | EX_THROUGH if self.through else ex & ~EX_THROUGH)
-                if self.through:
-                    self.hover, self.want_p, self.hot = False, 0, ""
             self.tick()
 
-        def tick(self):
+        def tick(self, check=False):
             now, st = time.monotonic(), self.st
+            self.game = self.fullscreen()
+            # игра спрятала курсор и сама читает мышь: выстрел не должен попасть в островок
+            self.pass_mouse(st["pass"] or (self.game and not self.down and self.cursor_hidden()))
             dt, self.last = min(0.05, now - self.last), now
             alive = self.hub.alive()
-            want = st["on"] and alive and st["show"] and not (st["away"] and self.player_front(now)) and not (st["full"] and self.fullscreen())
+            want = st["on"] and alive and st["show"] and not (st["away"] and self.player_front(now)) and not (st["full"] and self.game)
             self.want_vis = 1 if want else 0
             if self.hover and not self.drag and now - self.hover_at > 0.12:
                 self.want_p = 1
@@ -727,9 +745,9 @@ if SUPPORTED:
             elif self.vis <= 0 and self.shown and not self.want_vis:
                 self.shown = False
                 U.ShowWindow(self.hwnd, 0)
-            if self.shown and now - self.top_at > 2:  # другие окна «поверх всех» могли встать выше
+            if self.shown and (check or now - self.top_at > (0.3 if self.game else 2)):
                 self.top_at = now
-                if not self.under_taskbar():
+                if self.covered():
                     U.SetWindowPos(self.hwnd, W.HWND(-1), 0, 0, 0, 0, 0x1 | 0x2 | 0x10 | 0x200)
             moving = self.p != self.want_p or self.vis != self.want_vis or abs(self.cw - target) > 0.01 or self.off[2] < 1
             self.arm(now, moving, alive)
@@ -755,6 +773,8 @@ if SUPPORTED:
                     nxt = line_at(st["lines"], pos)[1]
                     if nxt is not None:
                         ms = min(ms, (nxt - pos) / st["rate"] * 1000 + 15)
+            if self.game and self.shown:
+                ms = min(ms, 400)
             U.SetTimer(self.hwnd, P(TIMER), int(max(10, ms)), None)
 
         # ---------------------------------------------------------------- мышь
