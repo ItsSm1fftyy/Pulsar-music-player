@@ -79,7 +79,7 @@ function state() {
     client: ID, on: true, show: !!t, away: c.ovAway,
     play: player.isPlaying(), pos: audio.currentTime || 0, dur: player.durationNow(), rate: audio.playbackRate || 1,
     title: t ? t.title : '', artist: t ? artistOf(t) : '', cover: cov.data, cv: hex(t ? hashColor(t.sc_id || t.id) : '#333'), lines: lines(), win: document.title,
-    mode: c.ovMode, size: c.ovSize, opacity: c.ovOpacity / 100, edge: c.ovEdge, f: c.ovF, mon: c.ovMon, full: c.ovFull, pass: c.ovPass, anim: c.anim !== 'off',
+    mode: c.ovMode, size: c.ovSize, opacity: c.ovOpacity / 100, edge: c.ovEdge, f: c.ovF, mon: c.ovMon, full: c.ovNoFull, pass: c.ovPass, anim: c.anim !== 'off',
     ...colors(c), t_open: T('Открыть плеер'), t_off: T('Убрать островок'),
   };
 }
