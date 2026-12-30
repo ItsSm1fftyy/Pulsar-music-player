@@ -254,11 +254,11 @@ export function applySpace() {
     o.ph += 2 * Math.PI * o.f * (t - o.t); o.t = t; o.f = f;
     sp.lfoS.frequency.setValueAtTime(f, t); sp.lfoC.frequency.setValueAtTime(f, t);
   }
-  const r = orbitRadius(s) * METERS;
+  const r = orbitRadius(s) * METERS, late = Math.max(t, sp.ready);
   set(sp.gx.gain, orbiting ? r : 0); set(sp.gz.gain, orbiting ? r : 0);
   if (g.panner.positionX) { set(g.panner.positionX, placed ? s.x * METERS : 0); set(g.panner.positionZ, placed ? s.z * METERS : 0); }
   const wet = placed ? 1 : s.orbit;
-  set(sp.dry.gain, 1 - wet * 0.85 - (placed ? 0.15 : 0)); set(sp.wet.gain, wet * 1.15);
+  sp.dry.gain.setTargetAtTime(1 - wet * 0.85 - (placed ? 0.15 : 0), late, 0.06); sp.wet.gain.setTargetAtTime(wet * 1.15, late, 0.06);
 }
 
 // ---------------------------------------------------------------- ступени цепи
@@ -311,9 +311,10 @@ function make(name) {
   }
   if (name === 'orbit') {
     const out = G(), dry = G(1), wet = G(0), gx = G(0), gz = G(0);
-    dry.connect(out); g.panner.disconnect(); g.panner.connect(wet); wet.connect(out);
+    const first = !g.panner;
+    panner(); dry.connect(out); g.panner.disconnect(); g.panner.connect(wet); wet.connect(out);
     // orb: фаза круга (t — момент последней смены скорости, ph — угол в этот момент), чтобы точку на схеме рисовать там, где звук
-    return { in: [dry, g.panner], out, dry, wet, gx, gz, orb: null };
+    return { in: [dry, g.panner], out, dry, wet, gx, gz, orb: null, ready: first ? ctx.currentTime + 0.3 : 0 };
   }
   // ограничитель: своя громкость на входе. Когда она не на максимуме, у поднятого баса есть запас и остальной звук не трогается
   const vol = G(clamp(getVol(), 0, 1)), lim = ctx.createDynamicsCompressor(), out = G(0);
@@ -321,6 +322,16 @@ function make(name) {
   vol.connect(lim); lim.connect(out);
   return { in: [vol], out, vol, ready: ctx.currentTime + 0.03 };
 }
+
+// Панорама держит в памяти таблицу HRTF (около 7 МБ), поэтому создаётся, только когда понадобилась: при открытии панели
+// «Пространство» или вместе с эффектом. Таблица загружается не сразу, на это даётся треть секунды (ready).
+function panner() {
+  if (g.panner) return;
+  const p = g.panner = FX.ctx.createPanner();
+  p.panningModel = 'HRTF'; p.distanceModel = 'inverse'; p.refDistance = 1.5; p.rolloffFactor = 0.3;
+  if (p.positionX) { p.positionX.value = 0; p.positionZ.value = 0; }
+}
+export function warmSpace() { if (g) panner(); }
 
 // Генераторы круга: синус и косинус. Нужны, только когда источник движется, для неподвижной точки их нет.
 function spin(sp, f) {
@@ -438,16 +449,13 @@ async function build() {
     if (ctx.state !== 'running') await Promise.race([ctx.resume().catch(() => {}), sleep(1200)]);
     // Источник создаём только когда контекст точно работает: иначе звук из элемента пропадёт совсем.
     if (ctx.state !== 'running') throw new Error(T('браузер не разрешил запустить звук (состояние «{s}»); нажмите любую кнопку плеера', { s: ctx.state }));
-    const mk = { master: ctx.createGain(), an: ctx.createAnalyser(), mute: ctx.createGain(), panner: ctx.createPanner() };
+    const mk = { master: ctx.createGain(), an: ctx.createAnalyser(), mute: ctx.createGain() };
     mk.an.fftSize = 512; mk.an.smoothingTimeConstant = 0.8;
     mk.mute.gain.value = 0;
-    // панорама создаётся заранее, но не подключается: таблица HRTF загружается не сразу
-    mk.panner.panningModel = 'HRTF'; mk.panner.distanceModel = 'inverse'; mk.panner.refDistance = 1.5; mk.panner.rolloffFactor = 0.3;
-    if (mk.panner.positionX) { mk.panner.positionX.value = 0; mk.panner.positionZ.value = 0; }
     src = ctx.createMediaElementSource(el);
     FX.ctx = ctx; FX.an = mk.an;
     // st — включённые ступени, links — соединения между ними, solo — звук идёт только через ограничитель
-    g = { ...mk, src, st: {}, links: [], solo: false, settle: 0, scope: null, input: null };
+    g = { ...mk, panner: null, src, st: {}, links: [], solo: false, settle: 0, scope: null, input: null };
     FX.state = 'ready'; FX.error = '';
     ctx.onstatechange = () => { if (ctx.state === 'suspended') ctx.resume().catch(() => {}); bus.emit('fx-state'); };
     applyEq(); applyReverb(); applySpace();

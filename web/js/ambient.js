@@ -35,16 +35,22 @@ export function init() {
   g = cv.getContext('2d', { alpha: true });
   document.documentElement.classList.add('cv-ambient');
   window.addEventListener('resize', () => { sig = ''; });
-  requestAnimationFrame(loop);
+  new MutationObserver(wake).observe(document.body, { attributes: true, attributeFilter: ['data-bg'] });
+  wake();
 }
 
+// Следующий кадр ждём по таймеру: requestAnimationFrame подряд будил бы браузер на каждом обновлении экрана (до 144 раз
+// в секунду) даже на паузе и с ровным фоном, где рисовать нечего.
+let timer = 0, raf = 0;
+function plan(ms) { timer = setTimeout(() => { raf = requestAnimationFrame(loop); }, ms); }
+function wake() { clearTimeout(timer); cancelAnimationFrame(raf); raf = requestAnimationFrame(loop); }
+
 function loop(now) {
-  requestAnimationFrame(loop);
   // под открытым экраном «Сейчас играет» фон виден только сквозь сильное размытие: там хватает и 3 кадров
   const bg = document.body.dataset.bg;
-  if (bg !== 'aurora' && bg !== 'gradient') { if (cv.width !== 1) { sig = ''; cv.width = cv.height = 1; } return; }  // фон без пятен: холст не нужен
+  if (bg !== 'aurora' && bg !== 'gradient') { if (cv.width !== 1) { sig = ''; cv.width = cv.height = 1; } return; }  // фон без пятен: холст не нужен, цикл стоит до смены фона
   const fps = document.body.classList.contains('np-open') ? FPS_COVERED : FPS;
-  if (now - last < 1000 / fps - 2) return;
+  plan(1000 / fps - 17);
   last = now;
   draw(now);
 }

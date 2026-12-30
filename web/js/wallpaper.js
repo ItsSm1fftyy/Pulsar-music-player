@@ -12,7 +12,7 @@ let cv = null, g = null, W = 0, H = 0, dpr = 1;
 let kind = '', dens = '', n = 0;
 let base = null, bin = null, phase = null, ox = null, oy = null, sx = null, sy = null, ss = null, sd = null;
 let order = null, counts = new Int32Array(BUCKETS);
-let running = false, last = 0, t0 = performance.now(), rot = 0, raf = 0, settled = false;
+let running = false, last = 0, t0 = performance.now(), rot = 0, raf = 0, wait = 0, settled = false;
 let mx = -1e5, my = -1e5, mouseAt = 0;
 let freq = null, lvl = 0, slow = 0, pulse = 0;
 let colA = [255, 255, 255], colB = [160, 160, 170], colF = [240, 240, 240];
@@ -107,17 +107,18 @@ function size() {
 }
 
 function start() { if (running) return; running = true; raf = requestAnimationFrame(loop); }
-function stop() { running = false; cancelAnimationFrame(raf); }
+function stop() { running = false; clearTimeout(wait); cancelAnimationFrame(raf); }
 
 function loop(now) {
   if (!running) return;
-  raf = requestAnimationFrame(loop);
-  if (document.hidden) return;
+  const next = () => { raf = requestAnimationFrame(loop); };
+  if (document.hidden) return next();
   // кадров столько, сколько нужно: 30, пока играет музыка или двигается курсор; 15 в паузе; 10 под караоке.
   // Если ничего не движется (пауза, вращение выключено, курсор далеко, точки на местах) — не рисуем вовсе.
   const np = document.body.classList.contains('np-open'), playing = !audio.paused, mouse = now - mouseAt < 1500;
   const fps = np ? 10 : mouse ? 30 : playing ? 24 : 15;
-  if (now - last < 1000 / fps - 2) return;
+  if (now - last < 1000 / fps - 2) return next();
+  wait = setTimeout(next, 1000 / fps - 4);  // до следующего кадра браузер спит, а не просыпается на каждом обновлении экрана
   const spin = (current().wpSpin ?? 100) > 0;
   if (!playing && !spin && !mouse && settled && pulse < 0.01) { last = now; return; }
   frame(now, false, (now - last) / 1000);

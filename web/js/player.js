@@ -350,20 +350,26 @@ audio.addEventListener('volumechange', () => bus.emit('volume'));
 window.addEventListener('beforeunload', () => saveSession(true));
 
 // Один цикл отрисовки на всё: полоса, текст, визуализатор. Только пока играет и окно видно.
-let running = false, lastFrame = 0;
+let running = false, lastFrame = 0, lastTick = 0, fast = false;
 function startLoop() {
   if (running) return;
   running = true;
   const step = (now) => {
-    if (audio.paused || document.hidden) { running = false; return; }
+    if (audio.paused || document.hidden) { running = false; lastTick = 0; return; }
+    if (now - lastTick < 10) fast = true;  // экран быстрее 100 Гц
+    lastTick = now;
     // 60 кадров нужны только экрану «Сейчас играет» (текст по словам, визуализатор). На главном экране кадр
     // двигает полосу перемотки на пару пикселей в секунду и прогресс островка: хватает 8 кадров.
     const np = document.body.classList.contains('np-open');
     // в караоке 60 кадров только с визуализатором (его частота в настройках), тексту по словам хватает 30
     const c = current(), viz = c.viz !== 'off' && !isLow();
     const gap = 1000 / (np ? (viz ? (c.vizFps || 60) : 30) : 8);
-    if (now - lastFrame >= gap - 2) { lastFrame = now; bus.emit('frame', audio.currentTime, audio.duration); }
-    requestAnimationFrame(step);
+    // на быстром экране берём ближайшую частоту не выше заданной (144 Гц → 48), на 75 Гц — каждый кадр, а не через один
+    const due = now - lastFrame >= (fast ? gap - 2 : gap * 0.78);
+    if (due) { lastFrame = now; bus.emit('frame', audio.currentTime, audio.duration); }
+    // редкие кадры ждём по таймеру: requestAnimationFrame будил бы браузер на каждом обновлении экрана, до 144 раз в секунду
+    const rest = !due ? 0 : fast ? gap - 2.5 : gap > 30 ? gap - 17 : 0;
+    if (rest > 0) setTimeout(() => requestAnimationFrame(step), rest); else requestAnimationFrame(step);
   };
   requestAnimationFrame(step);
 }

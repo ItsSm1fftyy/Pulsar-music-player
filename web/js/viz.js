@@ -193,9 +193,10 @@ function fade(g, W, H, a) {  // послесвечение: прежний ка�
   g.globalCompositeOperation = 'lighter';
 }
 
-// Линия с мягким свечением: широкий бледный проход и тонкий яркий
+// Линия с мягким свечением: широкий бледный проход и тонкий яркий. Обводка — самая дорогая часть экрана «Сейчас играет»,
+// поэтому стыки простые, а точек в линии вдвое меньше, чем пикселей: на глаз разницы нет
 function glow(g, W, trace, grad, core) {
-  g.lineJoin = g.lineCap = 'round'; g.strokeStyle = grad;
+  g.lineJoin = 'bevel'; g.strokeStyle = grad;
   trace(); g.globalAlpha = 0.26; g.lineWidth = Math.max(5, W / 110); g.stroke();
   trace(); g.globalAlpha = 1; g.lineWidth = Math.max(1.6, W / 330); g.shadowColor = colA; g.shadowBlur = 12; g.stroke(); g.shadowBlur = 0;
   if (core) { trace(); g.strokeStyle = 'rgba(255,255,255,.5)'; g.lineWidth = Math.max(1, W / 720); g.stroke(); }
@@ -203,7 +204,7 @@ function glow(g, W, trace, grad, core) {
 
 function drawBeam(c, sens, persist) {
   const g = c.getContext('2d'), W = c.width, H = c.height, span = 1024;
-  const t0 = triggerAt(tBuf, span), gain = gainFor([tBuf], sens), pts = Math.max(64, Math.min(span, Math.floor(W / 1.5))), step = span / pts;
+  const t0 = triggerAt(tBuf, span), gain = gainFor([tBuf], sens), pts = Math.max(64, Math.min(span, Math.floor(W / 2))), step = span / pts;
   if (persist) fade(g, W, H, 0.2); else g.clearRect(0, 0, W, H);
   const grad = g.createLinearGradient(0, 0, W, 0); grad.addColorStop(0, colA); grad.addColorStop(1, colB);
   glow(g, W, () => {
@@ -311,7 +312,7 @@ function render() {
   const np = document.getElementById('np');
   if (!np || !np.classList.contains('open')) return false;
   const now = performance.now();
-  if (now - last < 1000 / (s.vizFps || 60) - 2) return true;
+  if (now - last < 1000 / (s.vizFps || 60) * 0.7) return true;
   const dt = Math.min(100, now - last); last = now;
   if (!ensure()) return !audio.paused;
   const live = !audio.paused;

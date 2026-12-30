@@ -345,7 +345,7 @@ const SP_SETTING = { width: 'spWidth', echo: 'spEcho', echoTime: 'spEchoTime', o
 
 export function toggleSp(force) {
   const on = force == null ? !spEl.classList.contains('open') : force;
-  if (on) { setOpen(eqEl, '#b-eq', false); setOpen(fxEl, '#b-fx', false); buildSp(); }
+  if (on) { setOpen(eqEl, '#b-eq', false); setOpen(fxEl, '#b-fx', false); fx.warmSpace(); buildSp(); }
   setOpen(spEl, '#b-sp', on);
 }
 
