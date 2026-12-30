@@ -18,13 +18,15 @@ LABELS = {"chrome": "Chrome", "firefox": "Firefox", "brave": "Brave", "vivaldi":
 AUTO_ORDER = ["chrome", "firefox", "brave", "vivaldi", "chromium", "edge"]
 
 # Флаги отключают фоновые службы Chromium (синхронизация, обновления, переводчик, MediaRouter).
-# На объём памяти они почти не влияют: замеры с ними и без них совпали, расход задаёт сам движок.
+# Последняя строка включает в движке режим для слабых компьютеров: меньше запасов картинок и кода, вид тот же.
+# Открытое окно с ним занимает примерно на треть меньше памяти (замеры в docs/performance.md).
 LEAN_FLAGS = [
     "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync",
     "--disable-translate", "--disable-background-networking", "--disable-component-update",
     "--disable-breakpad", "--disable-default-apps", "--disable-domain-reliability",
     "--disable-features=Translate,MediaRouter,OptimizationHints,InterestFeedContentSuggestions,CalculateNativeWinOcclusion",
     "--renderer-process-limit=1", "--autoplay-policy=no-user-gesture-required", "--enable-features=OverlayScrollbar",
+    "--enable-low-end-device-mode", "--js-flags=--optimize-for-size", "--num-raster-threads=1", "--disable-component-extensions-with-background-pages",
 ]
 
 _WIN = {  # путь относительно Program Files / LOCALAPPDATA
@@ -159,6 +161,10 @@ FIREFOX_PREFS = {
     "dom.ipc.processCount": 1,
     "browser.sessionhistory.max_total_viewers": 0,
     "browser.cache.memory.capacity": 32768,
+    # окно открывает одну свою страницу: запасные процессы, переводчик и встроенный ИИ ей не нужны
+    "dom.ipc.processPrelaunch.enabled": False,
+    "browser.translations.enable": False,
+    "browser.ml.enable": False,
 }
 FIREFOX_CSS = """@namespace url("http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul");
 /* Velvet Needle: скрываем вкладки, адресную строку и закладки, остаётся только страница плеера */
@@ -170,11 +176,47 @@ def _js(v):
     return "true" if v is True else "false" if v is False else json.dumps(v)
 
 
+def screen_hz():
+    """Частота самого быстрого экрана или 0, если узнать не вышло."""
+    if sys.platform != "win32":
+        return 0
+    try:
+        import ctypes
+        from ctypes import wintypes as W
+
+        class DEVMODE(ctypes.Structure):
+            _fields_ = [("name", W.WCHAR * 32), ("ver", W.WORD * 2), ("size", W.WORD), ("extra", W.WORD), ("fields", W.DWORD),
+                        ("pos", W.LONG * 2), ("orient", W.DWORD * 2), ("print", ctypes.c_short * 5), ("form", W.WCHAR * 32),
+                        ("log", W.WORD), ("bits", W.DWORD), ("w", W.DWORD), ("h", W.DWORD), ("flags", W.DWORD), ("hz", W.DWORD),
+                        ("rest", W.DWORD * 8)]
+
+        class DEVICE(ctypes.Structure):
+            _fields_ = [("size", W.DWORD), ("name", W.WCHAR * 32), ("text", W.WCHAR * 128), ("state", W.DWORD),
+                        ("id", W.WCHAR * 128), ("key", W.WCHAR * 128)]
+        user, best, i = ctypes.WinDLL("user32"), 0, 0
+        while True:
+            dev = DEVICE(size=ctypes.sizeof(DEVICE))
+            if not user.EnumDisplayDevicesW(None, i, ctypes.byref(dev), 0):
+                return best
+            i += 1
+            mode = DEVMODE(size=ctypes.sizeof(DEVMODE))
+            if dev.state & 1 and user.EnumDisplaySettingsW(dev.name, -1, ctypes.byref(mode)):
+                best = max(best, mode.hz)
+    except (OSError, AttributeError, ValueError):
+        return 0
+
+
+def frame_rate(hz):
+    """Сколько раз в секунду Firefox рисует окно. На быстрых экранах (120, 144 Гц и больше) плееру хватает 60:
+    видеопроцесс тратит в разы меньше. -1 — вровень с экраном, как обычно."""
+    return 60 if hz >= 110 else -1
+
+
 def write_firefox_profile(profile):
     os.makedirs(os.path.join(profile, "chrome"), exist_ok=True)
     with open(os.path.join(profile, "user.js"), "w", encoding="utf-8") as f:
         f.write("// Создано Velvet Needle. Файл перезаписывается при каждом запуске.\n")
-        for k, v in FIREFOX_PREFS.items():
+        for k, v in {"layout.frame_rate": frame_rate(screen_hz()), **FIREFOX_PREFS}.items():
             f.write('user_pref("%s", %s);\n' % (k, _js(v)))
     with open(os.path.join(profile, "chrome", "userChrome.css"), "w", encoding="utf-8") as f:
         f.write(FIREFOX_CSS)
